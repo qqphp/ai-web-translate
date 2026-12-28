@@ -15,7 +15,7 @@ A lightweight Manifest V3 translation extension for Chrome and Microsoft Edge. I
 - **Two display modes**: Replace the original text or preserve it in a bilingual comparison layout.
 - **Dynamic content support**: Continue watching for lazy-loaded or newly inserted content and translate it as it appears.
 - **Batching**. The first batch holds up to 10 segments and later batches up to 25. Each page request carries up to 6,000 UTF-16 code units of source text. Long segments are split and reassembled in order. Concurrency starts at 5 and adapts between 2 and 8. A 401 or 403 stops dispatching further batches.
-- **API compatibility**. Requests use only `model`, `stream` and `messages`. Reasoning behavior depends on the service. The extension is free and your API provider may charge for requests.
+- **Reasoning**. For supported models on DeepSeek, Alibaba Cloud Model Studio, SiliconFlow, Z.ai, OpenAI and OpenRouter, all translation requests ask the provider to disable reasoning. Models with mandatory reasoning, unknown models and custom relays retain their provider defaults. The extension is free and your API provider may charge for requests.
 - **Request limits**. Each page translation shares a budget of 200 requests across initial translation, dynamic updates and retries. The panel shows usage and monitoring stops at the limit. Start another page translation to continue.
 - **Multilingual interface**: Includes 17 interface and target languages, with automatic source-language detection.
 - **Local-first design**: No product backend, advertising, or telemetry. Profiles and translation history remain in local browser storage.

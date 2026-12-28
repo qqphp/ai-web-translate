@@ -25,6 +25,54 @@ describe("parseBatchOutput", () => {
 });
 
 describe("Chat Completions client", () => {
+  it.each([
+    ["api.deepseek.com", "deepseek-v4-flash", { thinking: { type: "disabled" } }],
+    ["api.deepseek.com", "deepseek-flash", { thinking: { type: "disabled" } }],
+    ["api.deepseek.com", "deepseek-v4-pro", { thinking: { type: "disabled" } }],
+    ["dashscope.aliyuncs.com", "qwen3.5-plus", { enable_thinking: false }],
+    ["dashscope-intl.aliyuncs.com", "qwen-plus", { enable_thinking: false }],
+    ["dashscope.aliyuncs.com", "deepseek-v4-pro", { enable_thinking: false }],
+    ["api.siliconflow.cn", "deepseek-ai/DeepSeek-V4-Flash", { enable_thinking: false }],
+    ["open.bigmodel.cn", "glm-4.7-flash", { thinking: { type: "disabled" } }],
+    ["api.z.ai", "glm-5.1", { thinking: { type: "disabled" } }],
+    ["api.openai.com", "gpt-5.5", { reasoning_effort: "none" }],
+    ["api.openai.com", "gpt-5.4-mini-2026-03-17", { reasoning_effort: "none" }],
+    ["openrouter.ai", "deepseek/deepseek-v4-pro", { reasoning: { effort: "none" } }],
+    ["api.siliconflow.com", "Pro/zai-org/GLM-5.2", { enable_thinking: false }],
+    ["dashscope.aliyuncs.com", "kimi-k3", { enable_thinking: false }],
+    ["dashscope.aliyuncs.com", "qwen4-max", { enable_thinking: false }],
+    ["dashscope.aliyuncs.com", "qwen3.7-max-2026-05-20", { enable_thinking: false }],
+    ["dashscope.aliyuncs.com", "qwen3.7-max-2026-05-17", {}],
+    ["dashscope.aliyuncs.com", "qwen3.7-max-preview", {}],
+    ["dashscope.aliyuncs.com", "kimi-k2.7-code", {}],
+    ["dashscope.aliyuncs.com", "qwen-max", {}],
+    ["dashscope.aliyuncs.com", "qwen3.8-2.4t-a95b", {}],
+    ["dashscope.aliyuncs.com", "qwen3.5-35b-a3b", { enable_thinking: false }],
+    ["api.openai.com", "gpt-5-pro", {}],
+    ["api.z.ai", "glm-5.4", {}],
+    ["dashscope.aliyuncs.com", "qwen3-235b-a22b-thinking-2507", {}],
+    ["dashscope.aliyuncs.com", "deepseek-r1", {}],
+    ["relay.example", "deepseek-v4-pro", {}],
+    ["api.deepseek.com.example", "deepseek-v4-pro", {}],
+    ["openrouter.ai", "deepseek/deepseek-r1", {}]
+  ])("uses the appropriate fields for %s / %s on every translation path", async (host, model, fields) => {
+    const config = { ...profile, baseUrl: `https://${host}/v1`, model };
+    const fetch = vi.fn(async (_url: unknown, init: RequestInit) => {
+      const request = JSON.parse(String(init.body));
+      const content = request.messages[1].content.includes("Items:")
+        ? '[{"id":"1","translation":"一"},{"id":"2","translation":"二"}]' : "一";
+      return Response.json({ choices: [{ message: { content } }] });
+    });
+    vi.stubGlobal("fetch", fetch);
+    await translate(config, "One");
+    await translateStreaming(config, "One", vi.fn());
+    await translateBatch(config, [{ id: "1", text: "One" }, { id: "2", text: "Two" }]);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    fetch.mock.calls.forEach(([, init], i) => {
+      expect(JSON.parse(String(init.body))).toEqual({ model, stream: i === 1, messages: expect.any(Array), ...fields });
+    });
+  });
+
   it("uses the compact plain-text protocol for a single page node", async () => {
     const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ choices: [{ message: { content: "你好" } }] }), { status: 200 }));
     vi.stubGlobal("fetch", fetch);
