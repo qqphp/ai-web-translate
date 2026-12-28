@@ -1,3 +1,4 @@
+import { uiMessages } from "./ui-messages";
 import type { UiLocale } from "./types";
 import { createAdditionalLocaleMessages } from "./i18n-locales";
 
@@ -144,6 +145,7 @@ const japanese: Messages = {
 };
 
 export const localeMessages: Record<UiLocale, Messages> = { en: commonEnglish, "zh-CN": simplifiedChinese, "zh-TW": traditionalChinese, ja: japanese, ...createAdditionalLocaleMessages(commonEnglish) };
+for (const locale of Object.keys(uiMessages) as UiLocale[]) Object.assign(localeMessages[locale], uiMessages[locale]);
 export const localeNames = Object.fromEntries(Object.entries(localeMessages).map(([locale, values]) => [locale, values.localeName])) as Record<UiLocale, string>;
 
 export function getLocale(language = navigator.language): UiLocale {

@@ -15,16 +15,16 @@ async function benchmarkBatch(count) {
   }));
   const messages = count === 1 ? [
     { role: "system", content: "Translate the text. Return only the translation, without quotes, labels, notes, or Markdown." },
-    { role: "user", content: `Source: English\nTarget: Chinese\n\n${nodes[0].text}` }
+    { role: "user", content: `Source: en\nTarget: zh-CN\n\n${nodes[0].text}` }
   ] : [
     { role: "system", content: "You are a translation engine. Translate every item from the requested source language to the requested target language. Return only a valid JSON array. Each item must be exactly {\"id\": string, \"translation\": string}; preserve every supplied id exactly; provide plain translations only, with no explanations or Markdown." },
-    { role: "user", content: `Source language: English\nTarget language: Chinese\nItems:\n${JSON.stringify(nodes)}` }
+    { role: "user", content: `Source language: en\nTarget language: zh-CN\nItems:\n${JSON.stringify(nodes)}` }
   ];
   const startedAt = performance.now();
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({ model, stream: false, thinking: { type: "disabled" }, messages })
+    body: JSON.stringify({ model, stream: false, messages })
   });
   const body = await response.json();
   if (!response.ok) throw new Error(`Benchmark request failed (${response.status}).`);

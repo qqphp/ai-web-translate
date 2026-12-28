@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const translateBatch = vi.fn();
 const getActiveProfile = vi.fn();
 vi.mock("./shared/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("./shared/api")>()), translateBatch }));
-vi.mock("./shared/storage", async (importOriginal) => ({ ...(await importOriginal<typeof import("./shared/storage")>()), getActiveProfile }));
+vi.mock("./shared/storage", async (importOriginal) => ({ ...(await importOriginal<typeof import("./shared/storage")>()), getActiveProfile, getSettings: async () => ({ profiles: [await getActiveProfile()], activeProfileId: "profile", uiLocale: "en" }) }));
 
 describe("background task routing", () => {
   const runtimeListener = vi.fn();
@@ -34,6 +34,30 @@ describe("background task routing", () => {
     await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(7, expect.objectContaining({ kind: "batchResult", results: [{ nodeId: "node-dynamic", text: "译文" }] })));
     await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(7, expect.objectContaining({ kind: "taskFinished", summary: expect.objectContaining({ succeeded: 1, total: 1 }) })));
     expect(respond).toHaveBeenCalledOnce();
+  });
+
+  it("stops scheduling batches after an authentication failure", async () => {
+    const { TranslationError } = await import("./shared/api");
+    translateBatch.mockRejectedValue(new TranslationError("unauthorized", 401));
+    await import("./background");
+    const nodes = Array.from({ length: 400 }, (_, i) => ({ id: String(i), text: String(i) }));
+    const done = vi.fn();
+    runtimeListener.mock.calls[0][0]({ kind: "startPage", nodes }, { tab: { id: 2 } }, done);
+    await vi.waitFor(() => expect(done).toHaveBeenCalled());
+    expect(translateBatch.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(sendMessage).toHaveBeenCalledWith(2, expect.objectContaining({ kind: "taskFinished", summary: expect.objectContaining({ failed: expect.arrayContaining(nodes) }) }));
+  });
+
+  it("limits appended work to the budget left after previous batches", async () => {
+    await import("./background");
+    const nodes = Array.from({ length: 12 }, (_, i) => ({ id: String(i), text: String(i) }));
+    const done = vi.fn();
+    runtimeListener.mock.calls[0][0]({ kind: "appendPage", nodes, remaining: 1 }, { tab: { id: 2 } }, done);
+    await vi.waitFor(() => expect(done).toHaveBeenCalled());
+    expect(translateBatch).toHaveBeenCalledOnce();
+    expect(sendMessage).toHaveBeenCalledWith(2, expect.objectContaining({
+      kind: "taskFinished", summary: expect.objectContaining({ succeeded: 10, failed: nodes.slice(10) })
+    }));
   });
 
   it("translates 400 page segments with a fast first batch and fewer provider calls", async () => {
@@ -82,12 +106,12 @@ describe("background task routing", () => {
     await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(7, expect.objectContaining({ kind: "taskFinished" })));
   });
 
-  it("prepares page translation with the active bilingual mode", async () => {
+  it("prepares page translation with the active bilingual mode and UI preference", async () => {
     getActiveProfile.mockResolvedValue({ id: "profile", name: "Test", baseUrl: "https://api.example/v1", apiKey: "key", model: "model", sourceLanguage: "auto", targetLanguage: "zh-CN", mode: "preserve" });
     await import("./background");
     const onClicked = contextClickListener.mock.calls[0][0] as (info: unknown, tab: unknown) => void;
     onClicked({ menuItemId: "translate-page" }, { id: 7, url: "https://example.com" });
-    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(7, { kind: "preparePage", mode: "preserve", maxRequests: 200 }));
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(7, { kind: "preparePage", uiLocale: "en", mode: "preserve", maxRequests: 200 }));
   });
 
   it("registers and routes the selected-text context menu command", async () => {
@@ -97,6 +121,6 @@ describe("background task routing", () => {
     expect(createMenu).toHaveBeenCalledWith(expect.objectContaining({ id: "translate-selection", contexts: ["selection"] }));
     const onClicked = contextClickListener.mock.calls[0][0] as (info: unknown, tab: unknown) => void;
     onClicked({ menuItemId: "translate-selection", selectionText: "  Selected text  " }, { id: 7, url: "https://example.com" });
-    expect(sendMessage).toHaveBeenCalledWith(7, { kind: "translateSelectionFromMenu", text: "Selected text" });
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(7, { kind: "translateSelectionFromMenu", uiLocale: "en", text: "Selected text" }));
   });
 });

@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { planTranslationBatches } from "./batching";
+import { planTranslationBatches, splitText } from "./batching";
+
+describe("long text", () => {
+  it.each([6000, 6001, 12000, 12001])("preserves %i code units and limits each part", (length) => {
+    const text = "x".repeat(length);
+    expect(splitText(text).join("")).toBe(text);
+    expect(splitText(text).every((part) => part.length <= 6000)).toBe(true);
+  });
+
+  it("keeps sentence breaks and surrogate pairs intact", () => {
+    const sentence = "a".repeat(4100) + ". ";
+    expect(splitText(sentence + "b".repeat(3000))[0]).toBe(sentence);
+    expect(splitText("x".repeat(5999) + "🌍")[1]).toBe("🌍");
+  });
+});
 
 describe("planTranslationBatches", () => {
   it("uses a small first batch, then packs 400 short segments into larger throughput batches", () => {

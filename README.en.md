@@ -4,19 +4,19 @@
 
 A lightweight Manifest V3 translation extension for Chrome and Microsoft Edge. It uses your own OpenAI-compatible API to translate text selections, standalone text, and complete webpages without interrupting your browsing flow.
 
-![AI-Powered Immersive Translator demo](docs/assets/demo.gif)
+![Translation workspace with sample data](docs/assets/translator-en.png)
 
 ## Features
 
 - **Standalone text translation**: The extension opens on the Translate tab and provides source and target language selectors, character count, copy, clear, and retranslate actions.
 - **Translation history**: The 30 most recent successful translations are stored locally with their original text, translated text, source language, and target language.
 - **Selection translation**: Select text on a webpage and translate it directly from the context menu.
-- **Full-page translation**: Extract visible page content while skipping code, form controls, buttons, and hidden text.
+- **Full-page translation**: Extract visible page content while skipping code, form controls, editable regions, text boxes, buttons, and hidden text.
 - **Two display modes**: Replace the original text or preserve it in a bilingual comparison layout.
 - **Dynamic content support**: Continue watching for lazy-loaded or newly inserted content and translate it as it appears.
-- **Adaptive batching and concurrency**: Use up to 10 nodes in the first batch for fast feedback, then up to 25 nodes or 6,000 characters; concurrency adapts between five and eight requests and only recoverable failures are retried.
-- **Thinking disabled**: Every translation request sends `thinking: { type: "disabled" }` to avoid spending time generating reasoning for translation work.
-- **Large-page support**: Allow up to 200 model requests per page task. Overflow is reported explicitly instead of being silently discarded.
+- **Batching**. The first batch holds up to 10 segments and later batches up to 25. Each page request carries up to 6,000 UTF-16 code units of source text. Long segments are split and reassembled in order. Concurrency starts at 5 and adapts between 2 and 8. A 401 or 403 stops dispatching further batches.
+- **API compatibility**. Requests use only `model`, `stream` and `messages`. Reasoning behavior depends on the service. The extension is free and your API provider may charge for requests.
+- **Request limits**. Each page translation shares a budget of 200 requests across initial translation, dynamic updates and retries. The panel shows usage and monitoring stops at the limit. Start another page translation to continue.
 - **Multilingual interface**: Includes 17 interface and target languages, with automatic source-language detection.
 - **Local-first design**: No product backend, advertising, or telemetry. Profiles and translation history remain in local browser storage.
 
@@ -59,7 +59,7 @@ Click the extension icon, open the Settings tab, and provide:
 - Source and target languages
 - Translation mode: replace the original or show a bilingual comparison
 
-The Base URL must use HTTPS. HTTP is allowed only for `localhost`, `127.0.0.1`, and `[::1]`. Test the connection before saving and activating a profile.
+The Base URL must use HTTPS. HTTP is allowed only for `localhost`, `127.0.0.1`, and `[::1]`. Test connection sends “Hello” and leaves your settings unchanged. Saving a new profile activates it. Viewing another profile leaves the active service unchanged. Choose Activate or use the Translate tab’s profile picker to switch. Unsaved drafts last until you reload or close the options page.
 
 Official APIs and relay services are supported when they implement OpenAI-compatible `GET /models` and `POST /chat/completions` endpoints with Bearer authentication. Enter the full API prefix provided by the service, such as `https://api.openai.com/v1` or `https://example.com/openai/v1`, without the `/chat/completions` suffix. Custom path prefixes are preserved; `/v1` is never added automatically.
 
@@ -67,19 +67,19 @@ Official APIs and relay services are supported when they implement OpenAI-compat
 
 The Translate tab is selected when the extension opens. Enter text, choose the languages, and click Translate. The button is enabled only when a complete model profile has been configured and activated.
 
-Results can be copied or translated again. Successful translations appear in the history panel, which retains the latest 30 entries.
+Use Ctrl + Enter or ⌘ + Enter to translate. Select an explicit source language to swap languages. Editing the source or changing languages cancels the pending result. The history below the editor holds the latest 30 successful translations. Open an entry without a request, copy it, translate again, delete it or clear all history.
 
 ### 3. Translate webpages
 
 - **Selection translation**: Select text and choose **Translate selected text** from the context menu.
 - **Full-page translation**: Right-click the page and choose **Translate this page**.
-- **Task controls**: Use the in-page panel to follow progress, cancel work, retry failed items, or restore the original page.
+- **Task controls**: Collapse the panel, cancel work, retry failed items, or restore the original page. Stop watching to keep translations without sending future changes. Press Esc to close a selection translation.
 
 Browser-restricted pages cannot run extension content scripts. Examples include `chrome://`, `edge://`, other extension pages, and the Chrome Web Store.
 
 ## Privacy
 
-- Page text and manually entered text are sent to the active API only after an explicit translation action.
+- Starting page translation enables monitoring of new and edited visible page text until monitoring stops or the page address changes. Manual and selection translations send the requested text to the active API.
 - The project has no relay server or product backend.
 - API keys, profiles, and the latest 30 successful Translate-tab records are stored in `chrome.storage.local` and are not browser-synchronized.
 - Webpage originals, webpage translations, and complete API request bodies are not persisted.
@@ -95,8 +95,15 @@ See [PRIVACY.md](PRIVACY.md) for details.
 # Generate and validate localization resources
 npm run generate:i18n
 
-# Run the complete test suite
+# Run unit tests
 npm test
+
+# Optional extension regression with a disposable browser profile and local mock API
+python -m pip install playwright
+python -m playwright install chromium
+npm run test:browser
+# If Microsoft Edge is installed
+npm run test:browser -- --edge
 
 # Run tests in watch mode
 npm run test:watch
@@ -129,7 +136,7 @@ src/
 public/
 ├─ _locales/                     # Generated browser-native localization resources
 └─ manifest.json                 # Manifest V3 configuration
-docs/assets/demo.gif             # README project demo
+docs/assets/                     # Screenshots and demo
 scripts/                         # Localization, icons, build validation, and release packaging
 ```
 
@@ -139,5 +146,6 @@ Maintain localized copy only in:
 
 - `src/shared/i18n.ts` for English, Simplified Chinese, Traditional Chinese, and Japanese.
 - `src/shared/i18n-locales.ts` for the other 13 languages.
+- `src/shared/ui-messages.ts` for actions, errors and help across all 17 languages.
 
 Do not edit `src/generated/content-locales.ts` or `public/_locales` directly. Running `npm run generate:i18n` regenerates them from the canonical catalog. `public/_locales` remains responsible for browser-native strings such as the extension name, description, toolbar tooltip, and context-menu labels.

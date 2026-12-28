@@ -1,7 +1,7 @@
 import { TranslationError, translate, translateBatch, translateStreaming } from "./shared/api";
-import { planTranslationBatches } from "./shared/batching";
+import { planTranslationBatches, splitText } from "./shared/batching";
 import { MAX_REQUESTS_PER_PAGE_TASK } from "./shared/constants";
-import { getActiveProfile } from "./shared/storage";
+import { getActiveProfile, getSettings } from "./shared/storage";
 import { withRetries } from "./shared/retry";
 import { TranslationCache, translationCacheKey } from "./shared/translation-cache";
 import type { PageNode, PageTaskType, Profile, RuntimeMessage, TaskSummary, TranslationPerformance, TranslationResult } from "./shared/types";
@@ -14,11 +14,14 @@ interface Task {
   tabId: number;
   cancelled: boolean;
   requestsStarted: number;
+  requestLimit: number;
+  fatalError?: TranslationError;
   profile: Profile;
   concurrencyLimit: number;
   successStreak: number;
   performance: TranslationPerformance;
 }
+void chrome.storage?.local.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" });
 const tasks = new Map<string, Task>();
 const translationCache = new TranslationCache();
 const selectionTasks = new Map<string, { controller: AbortController; tabId: number }>();
@@ -33,7 +36,8 @@ async function activeProfileOrError(): Promise<NonNullable<Awaited<ReturnType<ty
 
 async function translateBatchWithRetry(nodes: PageNode[], task: Task) {
   return withRetries(async () => {
-    if (task.requestsStarted >= MAX_REQUESTS_PER_PAGE_TASK) throw new TranslationError(`This page task reached its ${MAX_REQUESTS_PER_PAGE_TASK}-request limit.`, 400);
+    if (task.fatalError) throw task.fatalError;
+    if (task.requestsStarted >= task.requestLimit) throw new TranslationError(`This page task reached its ${MAX_REQUESTS_PER_PAGE_TASK}-request limit.`, 400);
     task.requestsStarted += 1;
     const startedAt = performance.now();
     try {
@@ -45,6 +49,10 @@ async function translateBatchWithRetry(nodes: PageNode[], task: Task) {
         task.successStreak = 0;
       }
       return result;
+    }
+    catch (error) {
+      if (error instanceof TranslationError && (error.status === 401 || error.status === 403)) task.fatalError = error;
+      throw error;
     }
     finally { task.performance.providerMs += performance.now() - startedAt; }
   }, MAX_RETRIES, () => task.cancelled || task.controller.signal.aborted, {
@@ -62,7 +70,7 @@ async function translateBatchWithRetry(nodes: PageNode[], task: Task) {
   });
 }
 
-async function runPageTask(tabId: number, nodes: PageNode[], taskType: PageTaskType, scanMs = 0) {
+async function runPageTask(tabId: number, nodes: PageNode[], taskType: PageTaskType, session?: string, remaining = MAX_REQUESTS_PER_PAGE_TASK, scanMs = 0) {
   for (const existing of tasks.values()) if (existing.tabId === tabId) { existing.cancelled = true; existing.controller.abort(); }
   const profile = await activeProfileOrError();
   const taskId = id();
@@ -72,6 +80,7 @@ async function runPageTask(tabId: number, nodes: PageNode[], taskType: PageTaskT
     controller: new AbortController(),
     cancelled: false,
     requestsStarted: 0,
+    requestLimit: Math.max(0, Math.min(remaining, MAX_REQUESTS_PER_PAGE_TASK)),
     profile,
     concurrencyLimit: INITIAL_CONCURRENCY,
     successStreak: 0,
@@ -79,7 +88,7 @@ async function runPageTask(tabId: number, nodes: PageNode[], taskType: PageTaskT
   };
   tasks.set(taskId, task);
   const summary: TaskSummary = { taskId, total: nodes.length, succeeded: 0, failed: [], cancelled: false };
-  await send(tabId, { kind: "taskStarted", taskId, total: nodes.length, mode: profile.mode, taskType });
+  await send(tabId, { kind: "taskStarted", taskId, session, total: nodes.length, mode: profile.mode, taskType });
 
   const groups = new Map<string, PageNode[]>();
   for (const node of nodes) {
@@ -106,46 +115,69 @@ async function runPageTask(tabId: number, nodes: PageNode[], taskType: PageTaskT
     await send(tabId, { kind: "batchResult", taskId, results: cachedResults });
   }
 
-  const { batches, overflow } = planTranslationBatches(representatives);
-  for (const representative of overflow) {
-    const group = groupsById.get(representative.id) ?? [representative];
-    summary.failed.push(...group);
-    for (const node of group) await send(tabId, { kind: "nodeFailed", taskId, node, error: `This page task reached its ${MAX_REQUESTS_PER_PAGE_TASK}-request limit.` });
+  // Split after deduplication. Commit each original node only once, when all parts succeed.
+  const parts: PageNode[] = [];
+  const owners = new Map<string, { source: PageNode; index: number; translations: string[] }>();
+  for (const source of representatives) {
+    const chunks = splitText(source.text);
+    const translations = Array<string>(chunks.length).fill("");
+    chunks.forEach((text, index) => {
+      const id = chunks.length === 1 ? source.id : `${source.id}:${index}`;
+      parts.push({ id, text });
+      owners.set(id, { source, index, translations });
+    });
   }
+  const failedIds = new Set<string>();
+  async function failParts(items: PageNode[], error: string) {
+    for (const part of items) {
+      const { source } = owners.get(part.id)!;
+      if (failedIds.has(source.id) || task.cancelled) continue;
+      failedIds.add(source.id);
+      const group = groupsById.get(source.id)!;
+      summary.failed.push(...group);
+      await send(tabId, { kind: "nodeFailed", taskId, node: source, count: group.length, error });
+    }
+  }
+  const { batches, overflow } = planTranslationBatches(parts, task.requestLimit);
+  await failParts(overflow, `This page task reached its ${MAX_REQUESTS_PER_PAGE_TASK}-request limit.`);
   let index = 0;
   const worker = async (workerId: number) => {
-    while (!task.cancelled && index < batches.length) {
+    while (!task.cancelled && !task.fatalError && index < batches.length) {
       if (workerId >= task.concurrencyLimit) {
         await new Promise((resolve) => setTimeout(resolve, 25));
         continue;
       }
       const batchIndex = index++;
-      const batch = batches[batchIndex];
+      const batch = batches[batchIndex].filter((part) => !failedIds.has(owners.get(part.id)!.source.id));
+      if (!batch.length) continue;
       try {
         const translations = await translateBatchWithRetry(batch, task);
         if (!task.cancelled) {
           const results: TranslationResult[] = [];
-          for (const representative of batch) {
-            const text = translations.get(representative.id)!;
-            translationCache.set(translationCacheKey(profile, representative.text), text);
-            const group = groupsById.get(representative.id) ?? [representative];
+          for (const part of batch) {
+            const { source, translations: pieces, index } = owners.get(part.id)!;
+            if (failedIds.has(source.id)) continue;
+            const translated = translations.get(part.id)!;
+            pieces[index] = (part.text.match(/^\s+/)?.[0] ?? "") + translated + (part.text.match(/\s+$/)?.[0] ?? "");
+            if (pieces.includes("")) continue;
+            const text = pieces.join("").trim();
+            translationCache.set(translationCacheKey(profile, source.text), text);
+            const group = groupsById.get(source.id)!;
             results.push(...group.map((node) => ({ nodeId: node.id, text })));
           }
+          if (!results.length) continue;
           summary.succeeded += results.length;
           if (task.performance.firstResultMs === null) task.performance.firstResultMs = performance.now() - startedAt;
           await send(tabId, { kind: "batchResult", taskId, results });
         }
       } catch (error) {
         if (task.cancelled || task.controller.signal.aborted) break;
-        for (const representative of batch) {
-          const group = groupsById.get(representative.id) ?? [representative];
-          summary.failed.push(...group);
-          for (const node of group) await send(tabId, { kind: "nodeFailed", taskId, node, error: error instanceof Error ? error.message : "Translation failed." });
-        }
+        await failParts(batch, error instanceof Error ? error.message : "Translation failed.");
       }
     }
   };
   await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENCY, batches.length) }, (_, workerId) => worker(workerId)));
+  if (task.fatalError) await failParts(batches.slice(index).flat(), task.fatalError.message);
   summary.cancelled = task.cancelled;
   task.performance.requests = task.requestsStarted;
   task.performance.totalMs = performance.now() - startedAt;
@@ -167,16 +199,17 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     void chrome.action.setTitle({ tabId: tab.id, title: chrome.i18n.getMessage("unsupportedPage") || "This page cannot be translated by browser extensions." });
     return;
   }
-  if (info.menuItemId === "translate-selection") {
-    const text = info.selectionText?.trim();
-    if (text) send(tab.id, { kind: "translateSelectionFromMenu", text });
-    return;
-  }
-  if (info.menuItemId === "translate-page") {
-    void activeProfileOrError()
-      .then((profile) => send(tab.id!, { kind: "preparePage", mode: profile.mode, maxRequests: MAX_REQUESTS_PER_PAGE_TASK }))
-      .catch((error) => send(tab.id!, { kind: "taskError", error: error instanceof Error ? error.message : "Unable to start translation." }));
-  }
+  void getSettings().then(({ uiLocale, activeProfileId, profiles }) => {
+    const tabId = tab.id!;
+    if (info.menuItemId === "translate-selection") {
+      const text = info.selectionText?.trim();
+      if (text) return send(tabId, { kind: "translateSelectionFromMenu", uiLocale, text });
+    }
+    if (info.menuItemId !== "translate-page") return;
+    const profile = profiles.find((item) => item.id === activeProfileId);
+    if (!profile) return send(tabId, { kind: "taskError", uiLocale, error: "No active model profile. Open settings to create one." });
+    return send(tabId, { kind: "preparePage", uiLocale, mode: profile.mode, maxRequests: MAX_REQUESTS_PER_PAGE_TASK });
+  });
 });
 function cancelTabWork(tabId: number) {
   for (const task of tasks.values()) if (task.tabId === tabId) { task.cancelled = true; task.controller.abort(); }
@@ -186,7 +219,13 @@ chrome.tabs.onRemoved.addListener(cancelTabWork);
 chrome.tabs.onUpdated.addListener((tabId, change) => { if (change.status === "loading") cancelTabWork(tabId); });
 
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, respond) => {
+  if (message.kind === "openSettings") {
+    void chrome.tabs.create({ url: chrome.runtime.getURL("options.html#settings") });
+    respond();
+    return;
+  }
   if (message.kind === "profilesChanged") {
+    for (const selection of selectionTasks.values()) selection.controller.abort();
     for (const task of tasks.values()) { task.cancelled = true; task.controller.abort(); }
     void chrome.tabs.query({}).then((tabs) => Promise.all(tabs.flatMap((tab) => tab.id ? [send(tab.id, { kind: "restorePage" })] : [])));
     respond();
@@ -215,8 +254,8 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, respond) 
   if (message.kind === "cancelSelection") { selectionTasks.get(message.requestId)?.controller.abort(); selectionTasks.delete(message.requestId); respond(); return; }
   if (message.kind === "startPage" || message.kind === "appendPage" || message.kind === "retryNodes") {
     const taskType: PageTaskType = message.kind === "startPage" ? "initial" : message.kind === "appendPage" ? "append" : "retry";
-    void runPageTask(tabId, message.nodes, taskType, message.kind === "startPage" ? message.scanMs ?? 0 : 0)
-      .catch((error) => send(tabId, { kind: "taskError", error: error instanceof Error ? error.message : "Unable to start translation." }))
+    void runPageTask(tabId, message.nodes, taskType, message.session, message.kind === "startPage" ? MAX_REQUESTS_PER_PAGE_TASK : message.remaining, message.kind === "startPage" ? message.scanMs ?? 0 : 0)
+      .catch((error) => send(tabId, { kind: "taskError", session: message.session, error: error instanceof Error ? error.message : "Unable to start translation." }))
       .finally(respond);
     return true;
   }

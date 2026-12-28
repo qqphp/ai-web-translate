@@ -2,11 +2,11 @@
 
 ## Short description
 
-Translate selected text and ordinary web pages using your own OpenAI-compatible API.
+Translate typed text, selections and ordinary web pages using your own OpenAI-compatible API.
 
 ## Permission and data disclosure
 
-The extension requests `<all_urls>` solely to inject its page UI and read visible text after an explicit user action on ordinary webpages. Text is sent only to the user-configured API endpoint. API keys remain in local extension storage. No telemetry, analytics, webpage content, or translations are retained by the extension.
+The extension requests `<all_urls>` for its in-page controls, user-initiated translations and requests to the user-configured API. Full-page mode continues translating changes on the same page until monitoring stops. API keys and profiles are stored locally. The Translate tab stores the 30 most recent successful manual translations locally and supports individual deletion and clearing history. Webpage text and translations are not persisted. The extension collects no telemetry.
 
 ## Artwork
 

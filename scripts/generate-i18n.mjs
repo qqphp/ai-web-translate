@@ -17,6 +17,8 @@ const browserFields = {
   unsupportedPage: "unsupported"
 };
 const contentFields = {
+  stopWatching: "stopWatching", stopped: "stopped", requests: "requests", exhausted: "exhausted", collapse: "collapse", expand: "expand",
+  noProfile: "modelRequired", auth: "authError", rate: "rateLimit", network: "networkError", failure: "translationFailed",
   translating: "contentTranslating", cancel: "cancel", close: "contentClose", restore: "contentRestore", openSettings: "contentOpenSettings",
   running: "contentRunning", failed: "contentFailed", cancelled: "contentCancelled", retry: "contentRetry", nodes: "contentSegmentsSent",
   requestLimit: "contentRequestLimit", starting: "contentStarting", newContent: "contentNewContent", completion: "contentCompletion", partialCompletion: "contentPartialCompletion"

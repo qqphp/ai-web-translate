@@ -1,0 +1,39 @@
+.llmwt-panel, .llmwt-popover {
+  position: fixed; z-index: 2147483647; box-sizing: border-box;
+  font: 14px/1.55 system-ui, "Segoe UI", sans-serif;
+  background: #fff; color: #24273d; border: 1px solid #dedff0;
+  border-radius: 16px; box-shadow: 0 10px 46px #1b174326, 0 2px 6px #1b17430c;
+  overflow-wrap: anywhere; overflow: auto; text-align: start;
+}
+.llmwt-icon { display: block; width: 16px; height: 16px; flex: none; }
+.llmwt-popover {
+  width: max-content; max-width: min(420px, 100vw - 16px); max-height: calc(100vh - 16px);
+  padding: 14px 44px 14px 16px; white-space: pre-wrap; font-size: 16px;
+}
+.llmwt-popover-close, .llmwt-toggle {
+  position: sticky; float: right; top: 0; margin: -5px -36px 0 4px; display: grid; place-items: center;
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: #f3f4fa; color: #515576;
+  cursor: pointer; font: 18px/1 system-ui;
+}
+.llmwt-panel { right: 16px; bottom: 16px; width: min(356px, 100vw - 32px); padding: 17px; max-height: calc(100vh - 32px); }
+.llmwt-toggle { margin: -5px -5px 6px 8px; }
+.llmwt-panel.llmwt-collapsed { width: auto; padding: 6px; border-radius: 12px; }
+.llmwt-panel.llmwt-collapsed > :not(.llmwt-toggle) { display: none; }
+.llmwt-collapsed .llmwt-toggle { margin: 0; width: auto; padding: 0 10px; background: #5144cb; color: #fff; font: 600 13px system-ui; }
+.llmwt-panel-notice, .llmwt-usage { margin-block: 5px; font-size: 12px; color: #5d6081; }
+.llmwt-panel-error { clear: both; margin-top: 10px; padding: 10px; border-radius: 8px; background: #fff0ee; color: #9b322a; font-size: 13px; }
+.llmwt-panel-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; margin-top: 12px; }
+.llmwt-action {
+  appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  border: 1px solid transparent; border-radius: 9px; padding: 8px 11px; color: white;
+  font: 600 13px/1.3 system-ui, "Segoe UI", sans-serif; cursor: pointer;
+}
+.llmwt-secondary { background: #f2f3fa; color: #353854; border-color: #e3e5f1; }
+.llmwt-danger { background: #ffe9eb; color: #a82840; }
+.llmwt-primary { background: #5445d5; }
+.llmwt-panel button:hover, .llmwt-popover-close:hover { filter: brightness(.95); }
+.llmwt-panel button:focus-visible, .llmwt-popover-close:focus-visible { outline: 3px solid #b1abfa; outline-offset: 2px; }
+.llmwt-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 600; }
+.llmwt-progress-percent { color: #5548cf; font-variant-numeric: tabular-nums; }
+.llmwt-progress-track { height: 7px; clear: both; margin-top: 12px; overflow: hidden; border-radius: 8px; background: #efeffa; }
+.llmwt-progress-bar { height: 100%; border-radius: inherit; background: linear-gradient(90deg,#574bd6,#8577ef); transition: width .2s; }

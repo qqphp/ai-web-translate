@@ -7,11 +7,31 @@ export interface TranslationBatchPlan {
   overflow: PageNode[];
 }
 
-/**
- * Plans provider calls by both item count and prompt size. The same planner is
- * used before a page task is sent and again in the background worker, so the
- * displayed request count and the actual request count cannot drift apart.
- */
+// Keep sentence/word boundaries when possible and never split a surrogate pair.
+export function splitText(text: string): string[] {
+  const parts: string[] = [];
+  while (text.length > MAX_CHARACTERS_PER_REQUEST) {
+    const prefix = text.slice(0, MAX_CHARACTERS_PER_REQUEST);
+    const floor = Math.floor(prefix.length / 2);
+    let boundary = 0;
+    let space = 0;
+    for (let i = prefix.length - 1; i >= floor; i--) {
+      if (/[。！？\n]/.test(prefix[i]) || (/[.!?]/.test(prefix[i]) && /\s/.test(text[i + 1]))) {
+        boundary = i + 1;
+        while (boundary < prefix.length && /\s/.test(text[boundary])) boundary++;
+        break;
+      }
+      if (!space && /\s/.test(prefix[i])) space = i + 1;
+    }
+    let end = boundary || space || prefix.length;
+    if (/[\uD800-\uDBFF]/.test(prefix[end - 1])) end--;
+    parts.push(text.slice(0, end));
+    text = text.slice(end);
+  }
+  parts.push(text);
+  return parts;
+}
+
 export function planTranslationBatches(
   nodes: PageNode[],
   maxRequests = MAX_REQUESTS_PER_PAGE_TASK

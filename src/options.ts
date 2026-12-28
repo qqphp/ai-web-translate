@@ -1,5 +1,5 @@
 import { translate } from "./shared/api";
-import { getSettings, saveSettings, validateBaseUrl } from "./shared/storage";
+import { getSettings, getActiveProfile, updateSettings, validateBaseUrl } from "./shared/storage";
 import { fetchModels } from "./shared/models";
 import { localeNames, setLocale, t } from "./shared/i18n";
 import { LANGUAGE_OPTIONS, normalizeLanguage } from "./shared/languages";
@@ -15,13 +15,14 @@ let translationInput = "";
 let translationResult = "";
 let translationSource = "auto";
 let translationTarget = "zh-CN";
-let translationPending = false;
+let controller: AbortController | null = null;
+const drafts = new Map<string, { draft: Profile; models: string[] }>();
 let translationError = "";
-let translationRequestId = 0;
 
-type IconName = "settings" | "info" | "profile" | "plus" | "save" | "test" | "trash" | "check" | "close" | "model" | "language" | "gift" | "sparkles" | "selection" | "bilingual" | "globe" | "shield" | "focus" | "accurate" | "flow" | "natural" | "translate" | "copy" | "refresh" | "clear" | "history" | "download" | "brand" | "blog" | "code" | "external";
-
-const iconPaths: Record<IconName, string> = {
+type IconName = keyof typeof iconPaths;
+const iconPaths = {
+  cancel: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
   settings: '<path d="M4 7h10M4 12h16M16 7h4M4 17h4M10 17h10"/><circle cx="12" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
   profile: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 9h8M8 13h6M8 17h4"/>',
@@ -33,16 +34,10 @@ const iconPaths: Record<IconName, string> = {
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   model: '<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M19 9h3M2 15h3M19 15h3"/>',
   language: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
-  gift: '<path d="M4 10h16v11H4zM3 7h18v4H3zM12 7v14M12 7H8.5A2.5 2.5 0 1 1 12 3.5V7Zm0 0h3.5A2.5 2.5 0 1 0 12 3.5V7Z"/>',
-  sparkles: '<path d="m12 3 1.2 3.8L17 8l-3.8 1.2L12 13l-1.2-3.8L7 8l3.8-1.2L12 3ZM6 14l.8 2.2L9 17l-2.2.8L6 20l-.8-2.2L3 17l2.2-.8L6 14ZM18 13l.7 1.8 1.8.7-1.8.7L18 18l-.7-1.8-1.8-.7 1.8-.7L18 13Z"/>',
   selection: '<path d="M5 4h5M4 5v5M19 4h-5M20 5v5M5 20h5M4 19v-5M19 20h-5M20 19v-5M8 12h8"/>',
-  bilingual: '<path d="M4 5h7v10H7l-3 3V5Zm9 4h7v10h-3l-3 3v-3h-1V9Z"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>',
   shield: '<path d="M12 3 5 6v5c0 4.6 2.8 8 7 10 4.2-2 7-5.4 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/>',
-  focus: '<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/><circle cx="12" cy="12" r="3"/>',
-  accurate: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
   flow: '<path d="M4 7h11M12 4l3 3-3 3M20 17H9M12 14l-3 3 3 3"/>',
-  natural: '<path d="M19 4C10 4 5 8 5 14c0 3 2 5 5 5 6 0 9-6 9-15Z"/><path d="M5 20c2-5 5-8 10-11"/>',
   translate: '<path d="M4 5h10M9 3v2c0 5-2 8-6 10M6 9c1.5 2.5 3.5 4.5 6 6M14 11h4l3 10M19.5 17h-7"/>',
   copy: '<rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   refresh: '<path d="M20 7V3m0 0h-4M20 3l-3 3a7 7 0 0 0-11 2M4 17v4m0 0h4m-4 0 3-3a7 7 0 0 0 11-2"/>',
@@ -114,7 +109,7 @@ function renderProfile(item: Profile): string {
   const active = item.id === settings.activeProfileId;
   const source = displayLanguage(item.sourceLanguage, true);
   const target = displayLanguage(item.targetLanguage);
-  return `<button type="button" class="profile ${active ? "active" : ""}" aria-pressed="${active}" data-id="${item.id}">
+  return `<button type="button" class="profile ${editing?.id === item.id ? "selected" : ""} ${active ? "active" : ""}" aria-pressed="${active}" data-id="${escape(item.id)}">
     <span class="profile-leading">${icon("profile")}</span>
     <span class="profile-content">
       <span class="profile-name-row"><strong>${escape(item.name)}</strong>${active ? `<small>${icon("check", "status-icon")}${t("active")}</small>` : ""}</span>
@@ -132,8 +127,8 @@ function renderTabs(): string {
   </nav>`;
 }
 
-function activeProfile(): Profile | null {
-  return settings.profiles.find((profile) => profile.id === settings.activeProfileId) ?? null;
+function activeProfile(state = settings): Profile | null {
+  return state.profiles.find((profile) => profile.id === state.activeProfileId) ?? null;
 }
 
 function configuredProfile(): Profile | null {
@@ -147,152 +142,371 @@ function useProfileLanguages(profile: Profile | null) {
 }
 
 function renderHistoryCard(entry: TranslationHistoryEntry): string {
+  const action = (kind: string, iconName: IconName, label: string) => `<button type="button" class="icon-button" data-history-action="${kind}" title="${escape(label)}" aria-label="${escape(label)}">${icon(iconName)}</button>`;
   return `<article class="history-card" data-history-id="${escape(entry.id)}">
-    <div class="history-languages">${icon("language", "meta-icon")}<span>${escape(displayLanguage(entry.sourceLanguage, true))} → ${escape(displayLanguage(entry.targetLanguage))}</span></div>
-    <p class="history-source" title="${escape(entry.sourceText)}">${escape(entry.sourceText)}</p>
-    <p class="history-translation" title="${escape(entry.translatedText)}">${escape(entry.translatedText)}</p>
-    <div class="history-actions"><button type="button" class="compact-button" data-history-action="copy" data-history-id="${escape(entry.id)}">${buttonContent("copy", t("copy"))}</button><button type="button" class="compact-button" data-history-action="retranslate" data-history-id="${escape(entry.id)}">${buttonContent("refresh", t("retranslate"))}</button></div>
+    <button type="button" class="history-open" data-history-action="open">
+      <span class="history-languages">${escape(displayLanguage(entry.sourceLanguage, true))} → ${escape(displayLanguage(entry.targetLanguage))}</span>
+      <span class="history-source" dir="auto">${escape(entry.sourceText)}</span>
+      ${icon("arrow")}
+      <span class="history-translation" dir="auto">${escape(entry.translatedText)}</span>
+    </button>
+    <div class="history-actions">${action("copy", "copy", t("copy"))}${action("retranslate", "refresh", t("retranslate"))}${action("delete", "trash", t("remove"))}</div>
   </article>`;
+}
+
+function renderHistory(): string {
+  const items = getTranslationHistory(settings);
+  return `<div class="history-head">
+    <h2>${icon("history")}${t("historyTitle")}</h2><small>${t("historyNote")}</small>
+    ${items.length ? `<button id="clear-history" class="ghost">${buttonContent("trash", t("clear"))}</button>` : ""}
+  </div>
+  <div class="history-list">${items.length ? items.map(renderHistoryCard).join("") :
+    `<div class="history-empty">${icon("history")}${t("noHistory")}</div>`}</div>`;
 }
 
 function renderTranslator(): string {
   const profile = configuredProfile();
-  const history = getTranslationHistory(settings);
-  const inputCount = Array.from(translationInput).length;
+  const profileSelect = `<label class="quick-model">${icon("model")}<select id="active-profile" aria-label="${t("profiles")}">
+    ${settings.profiles.map((item) => `<option value="${escape(item.id)}" ${profile?.id === item.id ? "selected" : ""}>${escape(item.name)} · ${escape(item.model)}</option>`).join("")}
+  </select></label>`;
   return `<section class="translator-page" role="tabpanel" aria-labelledby="translate-tab">
-    <div class="translator-main">
-      <div class="section-heading"><div><span class="eyebrow">${t("translatorEyebrow")}</span><h2>${t("translatorTitle")}</h2></div>${icon("translate", "heading-icon")}</div>
-      <div class="translation-languages"><label>${t("source")}<select id="translation-source">${languageOptions(translationSource, true)}</select></label><label>${t("target")}<select id="translation-target">${languageOptions(translationTarget, false)}</select></label></div>
-      <label class="translation-input-label" for="translation-input">${t("translationInput")}</label>
-      <textarea id="translation-input" rows="9" placeholder="${escape(t("inputPlaceholder"))}">${escape(translationInput)}</textarea>
-      <div class="translation-toolbar"><span class="character-count">${format(t("characterCount"), { count: inputCount })}</span><div class="translation-actions"><button type="button" id="clear-translation" class="button secondary" ${translationInput || translationResult ? "" : "disabled"}>${buttonContent("clear", t("clear"))}</button><button type="button" id="translate-text" class="button primary" ${profile && translationInput.trim() && !translationPending ? "" : "disabled"}>${buttonContent("translate", translationPending ? t("translationInProgress") : t("translateAction"))}</button></div></div>
-      ${profile ? "" : `<div class="model-required">${icon("model")}<span>${t("modelRequired")}</span><button type="button" id="configure-model" class="text-button">${t("settingsTab")}</button></div>`}
-      ${translationError ? `<div class="translation-error" role="alert">${escape(translationError)}</div>` : ""}
-      <div class="translation-result-card"><div class="result-heading"><div><span class="eyebrow">${t("translationResultEyebrow")}</span><h3>${t("translationResult")}</h3></div>${translationResult ? `<div class="result-actions"><button type="button" id="copy-result" class="compact-button">${buttonContent("copy", t("copy"))}</button><button type="button" id="retranslate-result" class="compact-button">${buttonContent("refresh", t("retranslate"))}</button></div>` : ""}</div><div class="translation-output ${translationResult ? "" : "empty"}" aria-live="polite">${translationResult ? escape(translationResult) : escape(t("resultPlaceholder"))}</div></div>
+    <div class="workspace-title"><h1>${t("translatorTitle")}</h1>${profile ? profileSelect : ""}</div>
+    ${profile ? "" : `<div class="model-required">${icon("model")}<span>${t("modelRequired")}</span><button type="button" id="configure-model" class="ghost">${buttonContent("settings", t("settingsTab"))}${icon("arrow")}</button></div>`}
+    <div class="translation-board">
+      <div class="translation-languages">
+        <label>${icon("language")}<select id="translation-source" aria-label="${t("source")}">${languageOptions(translationSource, true)}</select></label>
+        <button class="icon-button" id="swap" aria-label="${t("swap")}" title="${t("swap")}" ${translationSource === "auto" ? "disabled" : ""}>${icon("flow")}</button>
+        <label>${icon("globe")}<select id="translation-target" aria-label="${t("target")}">${languageOptions(translationTarget, false)}</select></label>
+      </div>
+      <div class="source-pane">
+        <textarea id="translation-input" rows="4" dir="auto" aria-label="${t("translationInput")}" placeholder="${escape(t("inputPlaceholder"))}"></textarea>
+        <div class="toolbar">
+          <span class="character-count"></span>
+          <button type="button" id="clear-translation" class="icon-button" title="${t("clear")}" aria-label="${t("clear")}">${icon("clear")}</button>
+          <button type="button" id="translate-text" class="button primary"></button>
+        </div>
+      </div>
+      <div class="result-pane">
+        <div class="translation-output" dir="auto" aria-live="polite"></div>
+        <div class="result-actions">
+          <button type="button" id="retranslate-result" class="ghost">${buttonContent("refresh", t("retranslate"))}</button>
+          <button type="button" id="copy-result" class="button secondary">${buttonContent("copy", t("copy"))}</button>
+        </div>
+      </div>
     </div>
-    <aside class="translation-history"><div class="section-heading"><div><span class="eyebrow">${t("historyEyebrow")}</span><h2>${t("historyTitle")}</h2></div><span class="profile-count">${history.length}</span></div><div class="history-list">${history.length ? history.map(renderHistoryCard).join("") : `<div class="history-empty">${icon("history", "history-empty-icon")}<p>${t("noHistory")}</p></div>`}</div></aside>
+    <section class="translation-history">${renderHistory()}</section>
   </section>`;
 }
 
-const features: Array<[IconName, string, string]> = [
-  ["gift", "featureFree", "featureFreeDesc"], ["sparkles", "featureAllInOne", "featureAllInOneDesc"],
-  ["selection", "featureSelection", "featureSelectionDesc"], ["bilingual", "featureBilingual", "featureBilingualDesc"],
-  ["globe", "featureLanguages", "featureLanguagesDesc"], ["shield", "featureNoAds", "featureNoAdsDesc"],
-  ["focus", "featurePure", "featurePureDesc"], ["accurate", "featureAccurate", "featureAccurateDesc"],
-  ["flow", "featureFluent", "featureFluentDesc"], ["natural", "featureNatural", "featureNaturalDesc"]
-];
-
 function renderAbout(): string {
+  const step = (symbol: IconName, title: string, body: string) => `<article class="help-item"><span>${icon(symbol)}</span><div><h2>${title}</h2><p>${body}</p></div></article>`;
   return `<section class="about" role="tabpanel" aria-labelledby="about-tab">
-    <div class="about-hero">
-      <div class="about-mark">${icon("sparkles", "about-mark-icon")}</div>
-      <div><span class="eyebrow">${t("aboutEyebrow")}</span><h2>${t("aboutTitle")}</h2><p>${t("aboutIntro")}</p></div>
+    <div class="workspace-title"><h1>${t("guide")}</h1></div>
+    <div class="help-grid">
+      ${step("settings", t("settingsTab"), t("guideProfile"))}
+      ${step("translate", t("translatorTitle"), `${t("translationInput")} → Ctrl / ⌘ + Enter → ${t("translationResult")} · ${t("historyNote")}`)}
+      ${step("selection", t("contextTranslateSelection") + " · " + t("contextTranslatePage"), t("guidePage"))}
+      ${step("shield", t("apiKey"), t("credentialPrivacy") + " " + t("cost"))}
     </div>
+    <div class="troubleshoot"><h2>${t("connectionFailed")}</h2>
+      <p><b>401 / 403</b> ${t("authError")}</p><p><b>429</b> ${t("rateLimit")}</p><p><b>URL</b> ${t("baseUrlHint")}</p></div>
     <div class="about-links">
-      <a class="about-link" href="https://qqphp.com/" target="_blank" rel="noopener noreferrer"><span class="about-link-icon">${icon("blog")}</span><span class="about-link-copy"><strong>${t("technicalBlog")}</strong><span dir="ltr">qqphp.com</span></span>${icon("external", "external-icon")}</a>
-      <a class="about-link" href="https://github.com/qqphp/ai-web-translate" target="_blank" rel="noopener noreferrer"><span class="about-link-icon">${icon("code")}</span><span class="about-link-copy"><strong>${t("sourceCode")}</strong><span dir="ltr">qqphp/ai-web-translate</span></span>${icon("external", "external-icon")}</a>
+      <a href="https://qqphp.com/" target="_blank" rel="noopener noreferrer">${icon("blog")}${t("technicalBlog")}${icon("external")}</a>
+      <a href="https://github.com/qqphp/ai-web-translate" target="_blank" rel="noopener noreferrer">${icon("code")}${t("sourceCode")}${icon("external")}</a>
     </div>
-    <div class="feature-grid">${features.map(([name, title, description]) => `<article class="feature-card"><span class="feature-icon">${icon(name)}</span><div><h3>${t(title)}</h3><p>${t(description)}</p></div></article>`).join("")}</div>
-    <div class="about-closing">${icon("language", "closing-icon")}<div><strong>${t("aboutClosingTitle")}</strong><p>${t("aboutClosing")}</p></div></div>
   </section>`;
 }
 
 function renderSettings(profile: Profile): string {
-  return `<section class="profiles" role="tabpanel" aria-labelledby="settings-tab"><div class="section-heading"><div><span class="eyebrow">${t("profilesEyebrow")}</span><h2>${t("profiles")}</h2></div><span class="profile-count">${settings.profiles.length}</span></div><div class="profile-list">${settings.profiles.length ? settings.profiles.map(renderProfile).join("") : `<p class="empty-state">${t("noProfiles")}</p>`}</div><button class="button secondary full-width" id="add" type="button">${buttonContent("plus", t("add"))}</button></section>
-    <section class="profile-editor"><div class="section-heading"><div><span class="eyebrow">${editing ? t("editingEyebrow") : t("createEyebrow")}</span><h2>${editing ? t("editProfile") : t("newProfile")}</h2></div>${icon(editing ? "profile" : "plus", "heading-icon")}</div><form id="profile-form">
+  return `<section class="settings-page" role="tabpanel" aria-labelledby="settings-tab"><section class="profiles"><div class="section-heading"><div><h2>${t("profiles")}</h2></div><span class="profile-count">${settings.profiles.length}</span></div><div class="profile-list">${settings.profiles.length ? settings.profiles.map(renderProfile).join("") : `<p class="empty-state">${t("noProfiles")}</p>`}</div><button class="button secondary full-width" id="add" type="button">${buttonContent("plus", t("add"))}</button></section>
+    <section class="profile-editor"><div class="section-heading"><div><h2>${editing ? t("editProfile") : t("newProfile")}</h2></div>${editing && editing.id !== settings.activeProfileId ? `<button type="button" id="activate" class="button secondary">${buttonContent("check", t("activate"))}</button>` : ""}</div><form id="profile-form">
       <label>${requiredLabel(t("name"))}<input name="name" required value="${escape(profile.name)}" /></label>
+      <label>${t("mode")}<select name="mode"><option value="replace" ${profile.mode === "replace" ? "selected" : ""}>${t("replace")}</option><option value="preserve" ${profile.mode === "preserve" ? "selected" : ""}>${t("preserve")}</option></select></label>
       <label>${requiredLabel(t("baseUrl"))}<input name="baseUrl" required aria-describedby="base-url-hint" placeholder="https://api.openai.com/v1" value="${escape(profile.baseUrl)}" /><small class="form-hint" id="base-url-hint">${t("baseUrlHint")}</small></label>
       <label>${requiredLabel(t("apiKey"))}<input name="apiKey" type="password" required autocomplete="off" value="${escape(profile.apiKey)}" /></label>
       <label>${requiredLabel(t("model"))}<span class="model-field"><select id="available-models" name="model" required aria-label="${escape(t("model"))}">${modelOptions(profile.model)}</select><button class="button secondary model-fetch" type="button" id="fetch-models" disabled>${buttonContent("download", t("fetchModels"))}</button></span><small class="form-hint" id="model-fetch-status" role="status"></small></label>
       <div class="form-row"><label>${t("source")}<select id="sourceLang" class="form-select" name="sourceLanguage">${languageOptions(profile.sourceLanguage, true)}</select></label>
       <label>${t("target")}<select id="targetLang" class="form-select" name="targetLanguage">${languageOptions(profile.targetLanguage, false)}</select></label></div>
-      <label>${t("mode")}<select name="mode"><option value="replace" ${profile.mode === "replace" ? "selected" : ""}>${t("replace")}</option><option value="preserve" ${profile.mode === "preserve" ? "selected" : ""}>${t("preserve")}</option></select></label>
       <div class="form-actions"><button class="button primary" type="submit">${buttonContent("save", t("save"))}</button><button class="button secondary" type="button" id="test">${buttonContent("test", t("test"))}</button>${editing ? `<button class="button danger" type="button" id="delete">${buttonContent("trash", t("remove"))}</button>` : ""}</div>
-      <div class="credential-notice">${icon("shield")}<div><p>${t("credentialPrivacy")}</p><p class="store-review">${t("storeReview")}</p></div></div>
-    </form></section>`;
+      <div id="connection-status" role="status"></div><div class="credential-notice">${icon("shield")}<div><p>${t("credentialPrivacy")}</p><p>${t("cost")}</p></div></div>
+    </form></section></section>`;
+}
+
+function toast(text: string) {
+  const notice = document.querySelector<HTMLElement>("#feedback")!;
+  notice.textContent = text;
+  window.setTimeout(() => { if (notice.textContent === text) notice.textContent = ""; }, 2400);
 }
 
 async function copyText(value: string) {
-  await navigator.clipboard.writeText(value);
+  try { await navigator.clipboard.writeText(value); toast(t("copied")); }
+  catch { toast(t("copyFailed")); }
+}
+
+function errorText(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : "";
+  const status = message.match(/\((\d{3})\)/)?.[1];
+  if (status) return `${status} · ${t(status === "401" || status === "403" ? "authError" : status === "429" ? "rateLimit" : fallback)}`;
+  if (/fetch|timed out/i.test(message)) return t("networkError");
+  return document.documentElement.lang.startsWith("en") && message ? message : t(fallback);
+}
+
+function invalidateTranslation() {
+  controller?.abort();
+  controller = null;
+  translationResult = ""; translationError = "";
+}
+
+function updateOutput() {
+  if (activeTab !== "translate") return;
+  const output = document.querySelector<HTMLElement>(".translation-output")!;
+  const start = document.querySelector<HTMLButtonElement>("#translate-text")!;
+  const pending = !!controller;
+  start.disabled = !pending && (!configuredProfile() || !translationInput.trim());
+  start.innerHTML = pending ? buttonContent("cancel", t("cancel")) : buttonContent("translate", t("translateAction")) + "<kbd>Ctrl ↵</kbd>";
+  document.querySelector<HTMLButtonElement>("#clear-translation")!.disabled = !translationInput && !translationResult;
+  document.querySelector(".character-count")!.textContent = format(t("characterCount"), { count: Array.from(translationInput).length });
+  document.querySelector<HTMLElement>(".result-actions")!.hidden = !translationResult;
+  output.classList.toggle("empty", !translationResult && !translationError);
+  output.classList.toggle("pending", pending);
+  output.classList.toggle("translation-error", !!translationError);
+  output.textContent = translationError || translationResult || t(pending ? "translationInProgress" : "emptyResult");
+}
+
+function sameProfile(a: Profile | null, b: Profile | null) {
+  if (!a || !b) return a === b;
+  return (Object.keys(a) as (keyof Profile)[]).every((key) => a[key] === b[key]);
 }
 
 async function runTextTranslation() {
   const profile = configuredProfile();
   const sourceText = translationInput;
-  if (!profile || !sourceText.trim() || translationPending) return;
-  const requestId = ++translationRequestId;
-  translationPending = true; translationError = ""; render();
+  if (!profile || !sourceText.trim() || controller) return;
+  const sourceLanguage = translationSource, targetLanguage = translationTarget;
+  invalidateTranslation();
+  const request = new AbortController();
+  controller = request;
+  updateOutput();
   try {
-    const translatedText = await translate({ ...profile, sourceLanguage: translationSource, targetLanguage: translationTarget }, sourceText);
-    if (requestId !== translationRequestId) return;
+    const current = await getActiveProfile();
+    if (request.signal.aborted) return;
+    if (!sameProfile(profile, current)) {
+      await syncSettings();
+      toast(t("changed"));
+      return;
+    }
+    const translatedText = await translate({ ...profile, sourceLanguage, targetLanguage }, sourceText, request.signal);
+    if (request.signal.aborted) return;
+    const entry = { id: crypto.randomUUID(), sourceText, translatedText, sourceLanguage, targetLanguage, createdAt: Date.now() };
+    await persist((latest) => {
+      if (request.signal.aborted || !sameProfile(current, activeProfile(latest))) return latest;
+      return addTranslationHistory(latest, entry);
+    });
+    if (request.signal.aborted || !sameProfile(current, activeProfile())) return;
     translationResult = translatedText;
-    const entry: TranslationHistoryEntry = { id: crypto.randomUUID(), sourceText, translatedText, sourceLanguage: translationSource, targetLanguage: translationTarget, createdAt: Date.now() };
-    settings = addTranslationHistory(settings, entry);
-    await saveSettings(settings);
+    refreshHistory();
   } catch (caught) {
-    if (requestId === translationRequestId) translationError = caught instanceof Error ? caught.message : t("translationFailed");
+    if (!request.signal.aborted) translationError = errorText(caught, "translationFailed");
   } finally {
-    if (requestId === translationRequestId) { translationPending = false; render(); }
+    if (controller === request) { controller = null; updateOutput(); }
+  }
+}
+
+function refreshHistory() {
+  const history = document.querySelector(".translation-history");
+  if (history) history.innerHTML = renderHistory();
+}
+
+async function handleHistory(event: MouseEvent) {
+  const target = (event.target as Element).closest("button");
+  if (!target) return;
+  if (target.id === "clear-history") {
+    if (await showDialog(t("clearHistory"), true)) {
+      await persist((current) => ({ ...current, translationHistory: [] }));
+      refreshHistory();
+    }
+    return;
+  }
+  const id = target.closest<HTMLElement>(".history-card")?.dataset.historyId;
+  const entry = getTranslationHistory(settings).find((item) => item.id === id);
+  if (!entry) return;
+  switch (target.dataset.historyAction) {
+    case "copy": return copyText(entry.translatedText);
+    case "delete":
+      await persist((current) => ({ ...current, translationHistory: getTranslationHistory(current).filter((item) => item.id !== id) }));
+      refreshHistory();
+      break;
+    case "open":
+    case "retranslate":
+      invalidateTranslation();
+      translationInput = entry.sourceText; translationSource = normalizeLanguage(entry.sourceLanguage, "auto");
+      translationTarget = normalizeLanguage(entry.targetLanguage, "zh-CN");
+      translationResult = entry.translatedText;
+      render();
+      document.querySelector<HTMLElement>("#translation-input")!.focus();
+      if (target.dataset.historyAction === "retranslate") void runTextTranslation();
   }
 }
 
 function bindTranslator() {
   const input = document.querySelector<HTMLTextAreaElement>("#translation-input")!;
-  input.oninput = () => {
-    translationInput = input.value; translationError = "";
-    document.querySelector(".character-count")!.textContent = format(t("characterCount"), { count: Array.from(translationInput).length });
-    document.querySelector<HTMLButtonElement>("#clear-translation")!.disabled = !translationInput && !translationResult;
-    document.querySelector<HTMLButtonElement>("#translate-text")!.disabled = !configuredProfile() || !translationInput.trim() || translationPending;
-    document.querySelector(".translation-error")?.remove();
+  input.value = translationInput;
+  const resize = () => {
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight}px`;
   };
-  document.querySelector<HTMLSelectElement>("#translation-source")!.onchange = (event) => { translationSource = (event.currentTarget as HTMLSelectElement).value; };
-  document.querySelector<HTMLSelectElement>("#translation-target")!.onchange = (event) => { translationTarget = (event.currentTarget as HTMLSelectElement).value; };
-  document.querySelector<HTMLButtonElement>("#clear-translation")!.onclick = () => { translationRequestId += 1; translationPending = false; translationInput = ""; translationResult = ""; translationError = ""; render(); };
-  document.querySelector<HTMLButtonElement>("#translate-text")!.onclick = () => { void runTextTranslation(); };
-  document.querySelector<HTMLButtonElement>("#configure-model")?.addEventListener("click", () => { activeTab = "settings"; render(); });
-  document.querySelector<HTMLButtonElement>("#copy-result")?.addEventListener("click", () => { void copyText(translationResult); });
-  document.querySelector<HTMLButtonElement>("#retranslate-result")?.addEventListener("click", () => { void runTextTranslation(); });
-  const history = getTranslationHistory(settings);
-  document.querySelectorAll<HTMLButtonElement>("[data-history-action]").forEach((button) => button.onclick = () => {
-    const entry = history.find((item) => item.id === button.dataset.historyId);
-    if (!entry) return;
-    if (button.dataset.historyAction === "copy") { void copyText(entry.translatedText); return; }
-    translationInput = entry.sourceText; translationResult = entry.translatedText; translationSource = entry.sourceLanguage; translationTarget = entry.targetLanguage;
-    render(); void runTextTranslation();
-  });
+  resize();
+  input.oninput = () => { invalidateTranslation(); translationInput = input.value; resize(); updateOutput(); };
+  input.onkeydown = (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !event.isComposing) {
+      event.preventDefault(); void runTextTranslation();
+    }
+  };
+  const source = document.querySelector<HTMLSelectElement>("#translation-source")!;
+  const target = document.querySelector<HTMLSelectElement>("#translation-target")!;
+  const swap = document.querySelector<HTMLButtonElement>("#swap")!;
+  source.onchange = target.onchange = () => {
+    invalidateTranslation();
+    translationSource = source.value; translationTarget = target.value;
+    swap.disabled = source.value === "auto"; updateOutput();
+  };
+  swap.onclick = () => {
+    if (translationResult) translationInput = translationResult;
+    invalidateTranslation();
+    [translationSource, translationTarget] = [translationTarget, translationSource];
+    render(); document.querySelector<HTMLElement>("#swap")!.focus();
+  };
+  document.querySelector<HTMLButtonElement>("#clear-translation")!.onclick = () => {
+    invalidateTranslation(); translationInput = input.value = ""; resize(); updateOutput(); input.focus();
+  };
+  document.querySelector<HTMLButtonElement>("#translate-text")!.onclick = () => {
+    if (controller) { invalidateTranslation(); updateOutput(); } else void runTextTranslation();
+  };
+  document.querySelector<HTMLButtonElement>("#configure-model")?.addEventListener("click", () => switchTab("settings"));
+  document.querySelector<HTMLSelectElement>("#active-profile")?.addEventListener("change", (event) => void activate((event.target as HTMLSelectElement).value));
+  document.querySelector<HTMLButtonElement>("#copy-result")!.onclick = () => { void copyText(translationResult); };
+  document.querySelector<HTMLButtonElement>("#retranslate-result")!.onclick = () => { void runTextTranslation(); };
+  document.querySelector<HTMLElement>(".translation-history")!.onclick = handleHistory;
+  updateOutput();
+}
+
+function keepDraft() {
+  const form = document.querySelector<HTMLFormElement>("#profile-form");
+  if (!form) return;
+  const draft = profileFromForm(form, editing ?? newProfile());
+  draft.name = form.querySelector<HTMLInputElement>("[name=name]")!.value;
+  const models = Array.from(form.querySelectorAll<HTMLOptionElement>("[name=model] option"), (option) => option.value).filter(Boolean);
+  drafts.set(editing?.id ?? "", { draft, models });
+}
+
+function switchTab(tab: typeof activeTab) {
+  if (activeTab === tab) return;
+  keepDraft();
+  activeTab = tab;
+  render();
+  document.querySelector<HTMLElement>(`#${tab}-tab`)!.focus();
 }
 
 function bindTabs() {
-  document.querySelector<HTMLButtonElement>("#translate-tab")!.onclick = () => { activeTab = "translate"; render(); };
-  document.querySelector<HTMLButtonElement>("#settings-tab")!.onclick = () => { activeTab = "settings"; render(); };
-  document.querySelector<HTMLButtonElement>("#about-tab")!.onclick = () => { activeTab = "about"; render(); };
+  const tabs = ["translate", "settings", "about"] as const;
+  tabs.forEach((tab, i) => {
+    const button = document.querySelector<HTMLButtonElement>(`#${tab}-tab`)!;
+    button.tabIndex = tab === activeTab ? 0 : -1;
+    button.onclick = () => switchTab(tab);
+    button.onkeydown = (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const step = (event.key === "ArrowRight") !== (document.documentElement.dir === "rtl") ? 1 : -1;
+      switchTab(tabs[event.key === "Home" ? 0 : event.key === "End" ? 2 : (i + step + tabs.length) % tabs.length]);
+    };
+  });
+}
+
+let writing = false;
+async function persist(change: (current: Settings) => Settings) {
+  writing = true;
+  try { settings = await updateSettings(change); }
+  finally { writing = false; }
+}
+
+async function syncSettings() {
+  const next = await getSettings();
+  if (JSON.stringify(next) === JSON.stringify(settings)) return;
+  const profileChanged = !sameProfile(activeProfile(), activeProfile(next));
+  const localeChanged = next.uiLocale !== settings.uiLocale;
+  const profilesChanged = JSON.stringify(settings.profiles) !== JSON.stringify(next.profiles);
+  if (activeTab === "settings" && (profilesChanged || localeChanged || profileChanged)) keepDraft();
+  if (profileChanged) { invalidateTranslation(); useProfileLanguages(activeProfile(next)); }
+  for (const item of settings.profiles) {
+    if (!sameProfile(item, next.profiles.find((p) => p.id === item.id) ?? null)) drafts.delete(item.id);
+  }
+  settings = next;
+  if (editing) editing = settings.profiles.find((p) => p.id === editing!.id) ?? activeProfile();
+  if (localeChanged) setLocale(next.uiLocale && next.uiLocale !== "auto" ? next.uiLocale : null);
+  if (profileChanged || profilesChanged || localeChanged) render();
+  else refreshHistory();
+}
+
+async function activate(id: string) {
+  if (id === settings.activeProfileId) return;
+  keepDraft();
+  await persist((current) => current.profiles.some((p) => p.id === id) ? { ...current, activeProfileId: id } : current);
+  invalidateTranslation();
+  editing = activeProfile();
+  useProfileLanguages(editing);
+  await notifyProfileChange();
+  render();
 }
 
 function render() {
-  const baseProfile = editing ?? newProfile();
-  const profile = { ...baseProfile, sourceLanguage: normalizeLanguage(baseProfile.sourceLanguage, "auto"), targetLanguage: normalizeLanguage(baseProfile.targetLanguage, "zh-CN") };
+  const remembered = drafts.get(editing?.id ?? "");
+  const base = remembered?.draft ?? editing ?? newProfile();
+  const profile = { ...base, sourceLanguage: normalizeLanguage(base.sourceLanguage, "auto"), targetLanguage: normalizeLanguage(base.targetLanguage, "zh-CN") };
   document.documentElement.lang = settings.uiLocale && settings.uiLocale !== "auto" ? settings.uiLocale : navigator.language;
   document.documentElement.dir = document.documentElement.lang.toLowerCase().startsWith("ar") ? "rtl" : "ltr";
-  document.title = t("title");
+  document.title = t("shortName");
   app.innerHTML = `
-    <header>
-      <div class="header-row"><div class="brand"><span class="brand-icon">${icon("brand")}</span><div><h1>${t("title")}</h1><p>${t("brandTagline")}</p></div></div><div class="locale-card"><span class="locale-card-icon">${icon("globe")}</span><label class="locale" for="ui-locale"><span class="locale-copy"><strong>${t("uiLanguage")}</strong><small>language</small></span><select id="ui-locale">${uiLanguageOptions(settings.uiLocale)}</select></label></div></div>
-    </header>
-    ${renderTabs()}
-    ${activeTab === "about" ? renderAbout() : activeTab === "translate" ? renderTranslator() : renderSettings(profile)}`;
-
+    <header><div class="header-row">
+      <div class="brand"><span class="brand-icon">${icon("brand")}</span>${t("shortName")}</div>
+      ${renderTabs()}
+      <label class="locale" for="ui-locale">${icon("globe")}<span class="locale-copy">${t("uiLanguage")}</span>
+        <select id="ui-locale">${uiLanguageOptions(settings.uiLocale)}</select>
+      </label>
+    </div></header>
+    <div class="workspace">${activeTab === "about" ? renderAbout() : activeTab === "translate" ? renderTranslator() : renderSettings(profile)}</div>
+    <div id="feedback" role="status"></div>`;
   bindTabs();
-  document.querySelector<HTMLSelectElement>("#ui-locale")!.onchange = async (event) => { const preference = (event.currentTarget as HTMLSelectElement).value as UiLocalePreference; settings.uiLocale = preference; setLocale(preference === "auto" ? null : preference); await saveSettings(settings); render(); };
+  document.querySelector<HTMLSelectElement>("#ui-locale")!.onchange = async (event) => {
+    keepDraft();
+    const uiLocale = (event.currentTarget as HTMLSelectElement).value as UiLocalePreference;
+    await persist((current) => ({ ...current, uiLocale }));
+    setLocale(uiLocale === "auto" ? null : uiLocale);
+    render();
+    document.querySelector<HTMLElement>("#ui-locale")!.focus();
+  };
   if (activeTab === "about") return;
   if (activeTab === "translate") { bindTranslator(); return; }
-  document.querySelectorAll<HTMLButtonElement>(".profile").forEach((button) => button.onclick = async () => { editing = settings.profiles.find((item) => item.id === button.dataset.id) ?? null; if (editing) { settings.activeProfileId = editing.id; useProfileLanguages(editing); await saveSettings(settings); await notifyProfileChange(); } render(); });
-  document.querySelector("#add")!.addEventListener("click", () => { editing = null; render(); });
+  document.querySelectorAll<HTMLButtonElement>(".profile").forEach((button) => button.onclick = () => {
+    if (editing?.id === button.dataset.id) return;
+    keepDraft();
+    editing = settings.profiles.find((item) => item.id === button.dataset.id) ?? null;
+    render();
+    document.querySelector<HTMLElement>(".profile.selected")?.focus();
+  });
+  document.querySelector("#activate")?.addEventListener("click", () => { if (editing) void activate(editing.id); });
+  document.querySelector("#add")!.addEventListener("click", () => {
+    keepDraft(); editing = null; render();
+    document.querySelector<HTMLElement>("[name=name]")!.focus();
+  });
   const form = document.querySelector<HTMLFormElement>("#profile-form")!;
   const baseUrlInput = form.elements.namedItem("baseUrl") as HTMLInputElement;
   const apiKeyInput = form.elements.namedItem("apiKey") as HTMLInputElement;
   const modelSelect = form.elements.namedItem("model") as HTMLSelectElement;
   const fetchModelsButton = document.querySelector<HTMLButtonElement>("#fetch-models")!;
   const modelStatus = document.querySelector<HTMLElement>("#model-fetch-status")!;
+  if (remembered) for (const model of remembered.models) {
+    if (model !== profile.model) modelSelect.add(new Option(model, model));
+  }
   let fetchingModels = false;
   let credentialsVersion = 0;
   const syncFetchModelsButton = () => { fetchModelsButton.disabled = fetchingModels || !baseUrlInput.value.trim() || !apiKeyInput.value.trim(); };
@@ -318,32 +532,86 @@ function render() {
       modelSelect.value = models.includes(previousModel) ? previousModel : "";
       modelStatus.textContent = format(t("modelsFetched"), { count: models.length });
     } catch (caught) {
-      if (form.isConnected && requestVersion === credentialsVersion) modelStatus.textContent = caught instanceof Error ? caught.message : t("modelFetchFailed");
+      if (form.isConnected && requestVersion === credentialsVersion) modelStatus.textContent = errorText(caught, "modelFetchFailed");
     } finally { fetchingModels = false; syncFetchModelsButton(); }
   });
-  form.onsubmit = async (event) => {
-    event.preventDefault(); const next = profileFromForm(event.currentTarget as HTMLFormElement, { ...profile, id: editing?.id ?? profile.id });
-    if (!next.baseUrl || !next.apiKey || !next.model) { await showDialog(t("requiredFields")); return; }
-    const error = validateBaseUrl(next.baseUrl); if (error) { await showDialog(localizeUrlError(error)); return; }
-    settings.profiles = [...settings.profiles.filter((item) => item.id !== next.id), next]; settings.activeProfileId = next.id;
-    await saveSettings(settings); await notifyProfileChange(); editing = next; useProfileLanguages(next); render(); await showDialog(t("saved"));
+  const original = editing;
+  const validate = async () => {
+    const next = profileFromForm(form, profile);
+    if (!next.name || !next.baseUrl || !next.apiKey || !next.model) { await showDialog(t("requiredFields")); return; }
+    const error = validateBaseUrl(next.baseUrl);
+    if (error) { await showDialog(localizeUrlError(error)); return; }
+    return next;
   };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const next = await validate();
+    if (next && form.isConnected) await changeProfile(next);
+  };
+  async function changeProfile(next: Profile | null) {
+    let conflict = false;
+    let activeChanged = false;
+    const id = profile.id;
+    await persist((current) => {
+      if (!sameProfile(original, current.profiles.find((p) => p.id === id) ?? null)) {
+        conflict = true;
+        return current;
+      }
+      const profiles = current.profiles.filter((p) => p.id !== id);
+      if (next) profiles.push(next);
+      const activeProfileId = !original && next ? id : !next && current.activeProfileId === id ? profiles[0]?.id ?? null : current.activeProfileId;
+      const updated = { ...current, profiles, activeProfileId };
+      activeChanged = !sameProfile(activeProfile(current), activeProfile(updated));
+      return updated;
+    });
+    drafts.delete(original?.id ?? "");
+    editing = !conflict && next ? next : activeProfile();
+    if (activeChanged || conflict) {
+      invalidateTranslation(); useProfileLanguages(activeProfile());
+      if (activeChanged) await notifyProfileChange();
+    }
+    render();
+    await showDialog(t(conflict ? "changed" : next ? "saved" : "deleted"));
+  }
   document.querySelector("#delete")?.addEventListener("click", async () => {
-    if (!editing || !await showDialog(t("confirmDelete"), true)) return;
-    settings.profiles = settings.profiles.filter((item) => item.id !== editing!.id);
-    if (settings.activeProfileId === editing.id) settings.activeProfileId = settings.profiles[0]?.id ?? null;
-    await saveSettings(settings); await notifyProfileChange(); editing = null; render(); await showDialog(t("deleted"));
+    if (original && await showDialog(t("confirmDelete"), true) && form.isConnected) await changeProfile(null);
   });
-  document.querySelector("#test")!.addEventListener("click", async () => {
+  const testButton = document.querySelector<HTMLButtonElement>("#test")!;
+  const status = document.querySelector<HTMLElement>("#connection-status")!;
+  let testing: AbortController | null = null;
+  form.oninput = () => {
+    testing?.abort(); testButton.disabled = false;
+    status.textContent = "";
+  };
+  testButton.onclick = async () => {
     if (!form.reportValidity()) return;
-    const draft = profileFromForm(form, profile);
-    if (!draft.baseUrl || !draft.apiKey || !draft.model) { await showDialog(t("requiredFields")); return; }
-    const error = validateBaseUrl(draft.baseUrl); if (error) { await showDialog(localizeUrlError(error)); return; }
+    const draft = await validate();
+    if (!draft || !form.isConnected) return;
+    const check = new AbortController();
+    testing = check;
+    testButton.disabled = true;
+    status.textContent = "…";
+    status.className = "";
     try {
-      await translate(draft, "Hello"); settings.profiles = [...settings.profiles.filter((item) => item.id !== draft.id), draft]; settings.activeProfileId = draft.id;
-      await saveSettings(settings); await notifyProfileChange(); editing = draft; useProfileLanguages(draft); render(); await showDialog(t("connected"));
-    } catch (caught) { await showDialog(caught instanceof Error ? caught.message : t("connectionFailed")); }
-  });
+      await translate(draft, "Hello", check.signal);
+      if (!check.signal.aborted) status.textContent = t("tested");
+    } catch (caught) {
+      if (!check.signal.aborted) { status.className = "failed"; status.textContent = errorText(caught, "connectionFailed"); }
+    } finally {
+      if (testing === check) testButton.disabled = false;
+    }
+  };
 }
 
-getSettings().then((loaded) => { settings = loaded; setLocale(loaded.uiLocale && loaded.uiLocale !== "auto" ? loaded.uiLocale : null); useProfileLanguages(loaded.profiles.find((profile) => profile.id === loaded.activeProfileId) ?? null); render(); });
+getSettings().then((loaded) => {
+  settings = loaded;
+  setLocale(loaded.uiLocale && loaded.uiLocale !== "auto" ? loaded.uiLocale : null);
+  editing = activeProfile();
+  useProfileLanguages(editing);
+  if (location.hash === "#settings") activeTab = "settings";
+  render();
+  if (activeTab === "settings") document.querySelector<HTMLElement>("[name=name]")!.focus();
+  chrome.storage.onChanged?.addListener((changes, area) => {
+    if (area === "local" && !writing && (changes.settings || changes.uiLocale || changes.translationHistory)) void syncSettings();
+  });
+});

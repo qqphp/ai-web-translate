@@ -58,7 +58,9 @@ async function chat(profile: Profile, messages: ChatMessage[], signal?: AbortSig
 }
 
 export async function translate(profile: Profile, text: string, signal?: AbortSignal): Promise<string> {
-  return cleanTranslation(await chat(profile, translationMessages(profile, text), signal));
+  const result = cleanTranslation(await chat(profile, translationMessages(profile, text), signal));
+  if (!result) throw new TranslationError("API returned an empty translation.");
+  return result;
 }
 
 export async function translateStreaming(profile: Profile, text: string, onText: (text: string) => void, signal?: AbortSignal): Promise<string> {

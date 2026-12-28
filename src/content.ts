@@ -1,10 +1,23 @@
+/// <reference types="vite/client" />
+import styles from "./content.css?inline";
 import type { PageNode, PageTaskType, RuntimeMessage, TaskSummary, TranslationMode } from "./shared/types";
 import { contentMessages } from "./generated/content-locales";
 
 const ATTR = "data-llm-web-translator";
+// Content scripts also run on HTTP pages, where randomUUID is unavailable.
+const requestToken = () => crypto.getRandomValues(new Uint32Array(4)).join("-");
 let currentMode: TranslationMode = "replace";
 let activeTaskId: string | null = null;
-type TranslationTarget = { kind: "text"; node: Text } | { kind: "paragraph"; element: HTMLElement };
+type TranslationTarget = ({ kind: "text"; node: Text } | { kind: "paragraph"; element: HTMLElement }) & { source: string };
+let session = "";
+let pageUrl = "";
+let maxRequests = 200;
+let requestsUsed = 0;
+let paused = false;
+let collapsed = false;
+const failures = new Map<string, PageNode>();
+let lastFailure = "";
+let staleResults = 0;
 const nodeMap = new Map<string, TranslationTarget>();
 const originalText = new Map<Text, string>();
 let preservedTranslations = new WeakMap<HTMLElement, HTMLElement>();
@@ -28,6 +41,7 @@ let taskInProgress = false;
 let cumulativeTranslated = 0;
 let selectionPopoverX = 16;
 let selectionPopoverY = 16;
+let selectionTop = 16;
 
 const language = (chrome.i18n?.getUILanguage?.() || navigator.language).toLowerCase();
 type ContentLocale = keyof typeof contentMessages;
@@ -44,11 +58,6 @@ function applyLocalePreference(preference: unknown) {
   const locale = typeof preference === "string" && preference !== "auto" ? resolveContentLocale(preference) : browserLocale;
   ui = contentMessages[locale];
 }
-const storedSettings = chrome.storage?.local?.get("settings");
-void storedSettings?.then((value) => applyLocalePreference((value.settings as { uiLocale?: unknown } | undefined)?.uiLocale));
-chrome.storage?.onChanged?.addListener((changes, areaName) => {
-  if (areaName === "local" && changes.settings?.newValue) applyLocalePreference((changes.settings.newValue as { uiLocale?: unknown }).uiLocale);
-});
 const formatMessage = (template: string, values: Record<string, string | number>) => template.replace(/\{([a-z]+)\}/g, (placeholder, key: string) => key in values ? String(values[key]) : placeholder);
 
 type IconName = "close" | "cancel" | "restore" | "settings" | "retry";
@@ -70,17 +79,22 @@ function createIcon(name: IconName) {
 
 function addStyles() {
   const style = document.createElement("style");
-  style.textContent = `[${ATTR}]{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;line-height:1.4;box-sizing:border-box}.llmwt-icon{display:block;width:16px;height:16px;flex:none}.llmwt-float{position:fixed;z-index:2147483647;display:inline-flex;align-items:center;gap:6px;border:0;border-radius:18px;background:#2563eb;color:#fff;padding:8px 12px;box-shadow:0 4px 14px #0004;font:650 13px/1.2 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;cursor:pointer;transition:background-color .16s,transform .16s}.llmwt-float:hover{background:#1d4ed8;transform:translateY(-1px)}.llmwt-float:focus-visible{outline:3px solid #93c5fd;outline-offset:2px}.llmwt-popover{position:fixed;z-index:2147483647;max-width:360px;background:#111827;color:#fff;border-radius:9px;padding:12px 38px 12px 13px;box-shadow:0 6px 20px #0005;white-space:pre-wrap}.llmwt-popover-close{position:absolute;right:8px;top:8px;width:24px;height:24px;display:grid;place-items:center;padding:0;border:0;border-radius:6px;background:#ffffff14;color:#fff;cursor:pointer}.llmwt-popover-close:hover{background:#ffffff28}.llmwt-popover-close .llmwt-icon{width:14px;height:14px}.llmwt-panel{position:fixed;right:20px;bottom:20px;z-index:2147483647;width:min(340px,calc(100vw - 40px));background:#fff;color:#111827;border:1px solid #e2e8f0;border-radius:14px;padding:16px;box-shadow:0 14px 38px #0f172a2e}.llmwt-panel-message{font-size:14px;color:#334155}.llmwt-panel-notice{margin-bottom:12px;padding:9px 10px;border-radius:8px;background:#eff6ff;color:#1d4ed8;font-size:13px;font-weight:650}.llmwt-panel-error{margin-top:10px;padding:9px 10px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12px;overflow-wrap:anywhere}.llmwt-panel-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}.llmwt-action{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid transparent;border-radius:8px;padding:8px 13px;font:600 13px/1.2 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;cursor:pointer;transition:background-color .16s,border-color .16s,box-shadow .16s,transform .16s}.llmwt-action:hover{transform:translateY(-1px)}.llmwt-action:focus-visible{outline:3px solid #93c5fd;outline-offset:2px}.llmwt-secondary{background:#f1f5f9;color:#334155;border-color:#cbd5e1}.llmwt-secondary:hover{background:#e2e8f0;border-color:#94a3b8}.llmwt-danger{background:#dc2626;color:#fff;border-color:#dc2626}.llmwt-danger:hover{background:#b91c1c;border-color:#b91c1c;box-shadow:0 4px 10px #dc262633}.llmwt-primary{background:#2563eb;color:#fff;border-color:#2563eb}.llmwt-primary:hover{background:#1d4ed8;border-color:#1d4ed8}.llmwt-progress-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.llmwt-progress-label{min-width:0;font-size:14px;font-weight:600;color:#1e293b}.llmwt-progress-percent{flex:none;color:#2563eb;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}.llmwt-progress-track{height:9px;margin-top:11px;overflow:hidden;border-radius:999px;background:#e2e8f0}.llmwt-progress-bar{height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#2563eb,#38bdf8);box-shadow:0 0 8px #38bdf866;transition:width .2s ease}.llmwt-translation{display:block;margin:0;margin-block-start:.35em;margin-inline-start:0;color:#1d4ed8;font-style:italic}`;
+  style.textContent = styles;
   document.documentElement.append(style);
 }
 
+const excluded = `[${ATTR}],script,style,noscript,template,pre,code,kbd,samp,textarea,input,select,option,button,[contenteditable]:not([contenteditable="false" i]),[role="textbox"],[role="searchbox"],[hidden],[inert]`;
+
 function isVisible(node: Text, cache?: Map<HTMLElement, boolean>): boolean {
   const parent = node.parentElement;
-  if (!parent || parent.closest(`[${ATTR}]`) || parent.closest("script,style,noscript,template,pre,code,kbd,samp,textarea,input,select,option,button")) return false;
+  if (!parent || !node.isConnected || !document.body.contains(parent) || parent.isContentEditable || parent.closest(excluded)) return false;
   const cached = cache?.get(parent);
   if (cached !== undefined) return cached;
-  const style = getComputedStyle(parent);
-  const visible = style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0" && parent.getClientRects().length > 0;
+  let visible = parent.getClientRects().length > 0;
+  for (let el: HTMLElement | null = parent; visible && el; el = el.parentElement) {
+    const style = getComputedStyle(el);
+    visible = style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0" && style.contentVisibility !== "hidden";
+  }
   cache?.set(parent, visible);
   return visible;
 }
@@ -97,25 +111,42 @@ function paragraphFor(text: Text): HTMLElement | null {
   return fallback;
 }
 
-function createPageNodes(textNodes: Text[], mode: TranslationMode): PageNode[] {
-  if (mode === "replace") return textNodes.map((text) => {
-    const id = `node-${nextNodeId++}`;
-    nodeMap.set(id, { kind: "text", node: text });
-    return { id, text: text.data };
-  });
-
-  const paragraphs = new Map<HTMLElement, Text[]>();
-  for (const text of textNodes) {
-    const paragraph = paragraphFor(text);
-    if (!paragraph) continue;
-    const group = paragraphs.get(paragraph);
-    if (group) group.push(text); else paragraphs.set(paragraph, [text]);
+function paragraphText(element: HTMLElement): string {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const cache = new Map<HTMLElement, boolean>();
+  let value = "";
+  let text: Text | null;
+  while ((text = walker.nextNode() as Text | null)) {
+    if (paragraphFor(text) === element && isVisible(text, cache)) value += text.data;
   }
-  return Array.from(paragraphs, ([element, texts]) => {
+  return value.trim();
+}
+
+function currentSource(target: TranslationTarget) {
+  return target.kind === "text" ? (isVisible(target.node) ? target.node.data : "") : paragraphText(target.element);
+}
+
+function createPageNodes(textNodes: Text[], mode: TranslationMode): PageNode[] {
+  const nodes: PageNode[] = [];
+  const paragraphs = new Set<HTMLElement>();
+  for (const text of textNodes) {
+    if (mode === "preserve") {
+      const paragraph = paragraphFor(text);
+      if (paragraph) paragraphs.add(paragraph);
+    } else {
+      const id = `node-${nextNodeId++}`;
+      nodeMap.set(id, { kind: "text", node: text, source: text.data });
+      nodes.push({ id, text: text.data });
+    }
+  }
+  for (const element of paragraphs) {
+    const source = paragraphText(element);
+    if (!source) continue;
     const id = `node-${nextNodeId++}`;
-    nodeMap.set(id, { kind: "paragraph", element });
-    return { id, text: texts.map((text) => text.data).join("").trim() };
-  }).filter((node) => node.text.length > 0);
+    nodeMap.set(id, { kind: "paragraph", element, source });
+    nodes.push({ id, text: source });
+  }
+  return nodes;
 }
 
 function collectNodes(mode: TranslationMode): PageNode[] {
@@ -135,10 +166,20 @@ function collectNodes(mode: TranslationMode): PageNode[] {
 }
 
 function stopDynamicMonitoring() {
+  window.removeEventListener("popstate", checkRoute);
+  window.removeEventListener("hashchange", checkRoute);
   dynamicObserver?.disconnect(); dynamicObserver = null;
   if (dynamicTimer !== null) { window.clearTimeout(dynamicTimer); dynamicTimer = null; }
   pendingDynamicNodes.clear();
   watchingDynamicContent = false;
+}
+
+function checkRoute() {
+  if (pageUrl && location.href !== pageUrl) {
+    restoreAndCancel();
+    return false;
+  }
+  return true;
 }
 
 function scheduleDynamicTranslation() {
@@ -150,7 +191,7 @@ function scheduleDynamicTranslation() {
 function queueDynamicText(text: Text) {
   if (!watchingDynamicContent || !text.isConnected || !text.data.trim() || !isVisible(text)) return;
   if (trackedText.get(text) === text.data) return;
-  if (currentMode === "replace" && originalText.has(text)) originalText.set(text, text.data);
+  if (currentMode === "replace") originalText.delete(text);
   trackedText.set(text, text.data);
   pendingDynamicNodes.add(text);
   scheduleDynamicTranslation();
@@ -165,8 +206,8 @@ function scanDynamicContent(root: Node) {
 
 function flushDynamicNodes() {
   dynamicTimer = null;
-  if (!watchingDynamicContent || taskInProgress) return;
-  for (const text of pendingDynamicNodes) if (!text.isConnected || !text.data.trim() || !isVisible(text)) pendingDynamicNodes.delete(text);
+  if (!checkRoute() || !watchingDynamicContent || taskInProgress) return;
+  for (const text of pendingDynamicNodes) if (!text.isConnected || !text.data.trim() || !isVisible(text) || originalText.has(text) && text.data === trackedText.get(text)) pendingDynamicNodes.delete(text);
   const texts = Array.from(pendingDynamicNodes);
   if (!texts.length) return;
   const nodes = createPageNodes(texts, currentMode);
@@ -174,36 +215,88 @@ function flushDynamicNodes() {
   pendingDynamicNodes.clear();
   taskInProgress = true;
   showPanel(ui.newContent, []);
-  chrome.runtime.sendMessage({ kind: "appendPage", nodes } satisfies RuntimeMessage);
+  chrome.runtime.sendMessage({ kind: "appendPage", nodes, session, remaining: maxRequests - requestsUsed } satisfies RuntimeMessage);
 }
 
 function startDynamicMonitoring() {
   stopDynamicMonitoring();
   watchingDynamicContent = true;
+  window.addEventListener("popstate", checkRoute);
+  window.addEventListener("hashchange", checkRoute);
   dynamicObserver = new MutationObserver((records) => {
+    if (!checkRoute()) return;
     for (const record of records) {
       if (record.type === "childList") for (const node of record.addedNodes) scanDynamicContent(node);
       else if (record.type === "characterData") queueDynamicText(record.target as Text);
       else if (record.type === "attributes") scanDynamicContent(record.target);
     }
   });
-  dynamicObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
+  dynamicObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "contenteditable", "role"] });
 }
 
-function removePopover() { popover?.remove(); popover = null; }
-function showPopover(message: string, x: number, y: number, closable = true, onClose?: () => void) {
+function errorMessage(error: string): string {
+  if (ui === contentMessages.en && !/\((401|403|429)\)/.test(error)) return error;
+  if (error.includes("No active")) return ui.noProfile;
+  if (error.includes("request limit")) return ui.exhausted;
+  const status = error.match(/\((\d{3})\)/)?.[1];
+  if (status) return `${status} · ${status === "401" || status === "403" ? ui.auth : status === "429" ? ui.rate : ui.failure}`;
+  return /fetch|timed out/i.test(error) ? ui.network : ui.failure;
+}
+
+function placePopover() {
+  if (!popover) return;
+  const { width, height } = popover.getBoundingClientRect();
+  const maxY = window.innerHeight - height - 8;
+  const top = selectionPopoverY <= maxY ? selectionPopoverY : selectionTop - height - 10;
+  popover.style.left = `${Math.max(8, Math.min(selectionPopoverX, window.innerWidth - width - 8))}px`;
+  popover.style.top = `${Math.max(8, Math.min(top, maxY))}px`;
+}
+
+function dismissPopover(event: KeyboardEvent) {
+  if (event.key === "Escape") popover?.querySelector("button")?.click();
+}
+
+function removePopover() {
+  popover?.remove(); popover = null;
+  window.removeEventListener("resize", placePopover);
+  document.removeEventListener("keydown", dismissPopover);
+}
+
+function showPopover(message: string, onClose?: () => void) {
   removePopover();
   popover = document.createElement("div");
   popover.className = "llmwt-popover";
   popover.setAttribute(ATTR, "");
-  popover.style.left = `${Math.max(8, x)}px`; popover.style.top = `${Math.max(8, y)}px`;
-  popover.textContent = message;
-  if (closable) { const close = document.createElement("button"); close.type = "button"; close.className = "llmwt-popover-close"; close.setAttribute("aria-label", ui.close); close.append(createIcon("close")); close.onclick = () => { onClose?.(); removePopover(); }; popover.append(close); }
+  const close = document.createElement("button");
+  close.type = "button"; close.className = "llmwt-popover-close"; close.setAttribute("aria-label", ui.close);
+  close.append(createIcon("close"));
+  close.onclick = () => { onClose?.(); removePopover(); };
+  const output = document.createElement("span");
+  output.dir = "auto"; output.textContent = message;
+  popover.append(close, output);
   document.documentElement.append(popover);
+  placePopover();
+  window.addEventListener("resize", placePopover);
+  document.addEventListener("keydown", dismissPopover);
 }
 
 function updatePopoverText(message: string) {
-  if (popover?.firstChild instanceof Text) popover.firstChild.data = message;
+  if (popover?.lastChild) popover.lastChild.textContent = message;
+  placePopover();
+}
+
+function addToggle(panel: HTMLDivElement) {
+  const toggle = document.createElement("button");
+  toggle.className = "llmwt-toggle"; toggle.type = "button";
+  const sync = () => {
+    panel.classList.toggle("llmwt-collapsed", collapsed);
+    toggle.setAttribute("aria-label", collapsed ? ui.expand : ui.collapse);
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.textContent = collapsed ? "译 · " + (taskInProgress ? ui.running : ui.expand) : "−";
+  };
+  toggle.onclick = () => { collapsed = !collapsed; sync(); };
+  panel.prepend(toggle);
+  sync();
 }
 
 type ButtonStyle = "primary" | "secondary" | "danger";
@@ -227,11 +320,12 @@ function showPanel(message: string, buttons: PanelButton[]) {
     for (const [label, handler, style, icon] of buttons) actions.append(createActionButton(label, () => { handler(); panel.remove(); }, style, icon));
     panel.append(actions);
   }
+  addToggle(panel);
   document.documentElement.append(panel);
   return panel;
 }
 
-function showProgressPanel(taskId: string, total: number, taskType: PageTaskType) {
+function showProgressPanel(taskId: string, taskType: PageTaskType) {
   document.querySelector(".llmwt-panel")?.remove();
   const panel = document.createElement("div"); panel.className = "llmwt-panel llmwt-progress-panel"; panel.setAttribute(ATTR, "");
   const head = document.createElement("div"); head.className = "llmwt-progress-head";
@@ -248,6 +342,7 @@ function showProgressPanel(taskId: string, total: number, taskType: PageTaskType
   );
   if (taskType === "append") { const notice = document.createElement("div"); notice.className = "llmwt-panel-notice"; notice.textContent = ui.newContent; panel.append(notice); }
   panel.append(head, track, actions);
+  addToggle(panel);
   document.documentElement.append(panel);
   progressPanel = panel;
   updateProgress();
@@ -281,13 +376,18 @@ function matchSourceStyle(result: HTMLElement, source: HTMLElement) {
 }
 
 function applyTranslation(nodeId: string, translation: string) {
-  const target = nodeMap.get(nodeId); if (!target) return;
+  const target = nodeMap.get(nodeId);
+  if (!target || !checkRoute() || currentSource(target) !== target.source) { staleResults++; return; }
+  failures.delete(nodeId);
   if (target.kind === "text") {
     const node = target.node;
     if (!node.parentNode) return;
     if (!originalText.has(node)) originalText.set(node, node.data);
-    trackedText.set(node, translation);
-    node.data = translation;
+    const leading = target.source.match(/^\s*/)?.[0] ?? "";
+    const trailing = target.source.match(/\s*$/)?.[0] ?? "";
+    const value = leading + translation.trim() + trailing;
+    trackedText.set(node, value);
+    node.data = value;
     return;
   }
   const source = target.element;
@@ -306,7 +406,11 @@ function applyTranslation(nodeId: string, translation: string) {
 
 function restorePage() {
   stopDynamicMonitoring();
-  originalText.forEach((original, node) => { node.data = original; });
+  originalText.forEach((original, node) => {
+    if (node.data === trackedText.get(node) && !node.parentElement?.closest(excluded) && !node.parentElement?.isContentEditable) node.data = original;
+  });
+  failures.clear();
+  lastFailure = ""; requestsUsed = 0; paused = false; collapsed = false; pageUrl = ""; session = "";
   originalText.clear();
   document.querySelectorAll(`[${ATTR}="translation"]`).forEach((element) => element.remove());
   document.querySelector(".llmwt-panel")?.remove();
@@ -321,57 +425,116 @@ function restoreAndCancel() {
 function translateSelectionFromMenu(text: string) {
   const selection = window.getSelection();
   const rect = selection?.rangeCount ? selection.getRangeAt(0).getBoundingClientRect() : new DOMRect(16, 16);
-  selectionPopoverX = rect.left; selectionPopoverY = rect.bottom + 10;
+  selectionTop = rect.top; selectionPopoverX = rect.left; selectionPopoverY = rect.bottom + 10;
   if (selectionRequestId) chrome.runtime.sendMessage({ kind: "cancelSelection", requestId: selectionRequestId } satisfies RuntimeMessage);
-  const requestId = crypto.randomUUID(); selectionRequestId = requestId;
-  showPopover(ui.translating, selectionPopoverX, selectionPopoverY, true, () => { chrome.runtime.sendMessage({ kind: "cancelSelection", requestId } satisfies RuntimeMessage); if (selectionRequestId === requestId) selectionRequestId = null; });
+  const requestId = requestToken(); selectionRequestId = requestId;
+  showPopover(ui.translating, () => { chrome.runtime.sendMessage({ kind: "cancelSelection", requestId } satisfies RuntimeMessage); if (selectionRequestId === requestId) selectionRequestId = null; });
   chrome.runtime.sendMessage({ kind: "translateSelection", requestId, text } satisfies RuntimeMessage);
 }
 
 addStyles();
 
 chrome.runtime.onMessage.addListener((message: RuntimeMessage) => {
+  if ("uiLocale" in message) applyLocalePreference(message.uiLocale);
   if (message.kind === "preparePage") {
-    restorePage(); currentMode = message.mode;
+    restoreAndCancel(); currentMode = message.mode;
+    pageUrl = location.href;
+    session = requestToken();
+    maxRequests = message.maxRequests;
     const scanStartedAt = performance.now();
     const nodes = collectNodes(message.mode);
     const scanMs = performance.now() - scanStartedAt;
     startDynamicMonitoring();
     showPanel(`${nodes.length} ${ui.nodes}; ${formatMessage(ui.requestLimit, { count: message.maxRequests })}. ${ui.starting}`, []);
     taskInProgress = true;
-    chrome.runtime.sendMessage({ kind: "startPage", nodes, scanMs } satisfies RuntimeMessage);
+    chrome.runtime.sendMessage({ kind: "startPage", nodes, scanMs, session } satisfies RuntimeMessage);
   }
   if (message.kind === "translateSelectionFromMenu") translateSelectionFromMenu(message.text);
   if (message.kind === "selectionChunk" && message.requestId === selectionRequestId) updatePopoverText(message.text);
-  if (message.kind === "selectionResult" && message.requestId === selectionRequestId) { selectionRequestId = null; showPopover(message.text, selectionPopoverX, selectionPopoverY); }
-  if (message.kind === "selectionError" && message.requestId === selectionRequestId) { selectionRequestId = null; showPopover(message.error, selectionPopoverX, selectionPopoverY); }
-  if (message.kind === "taskError") { taskInProgress = false; stopDynamicMonitoring(); showPanel(message.error, [[ui.openSettings, () => chrome.runtime.openOptionsPage(), "secondary", "settings"]]); }
-  if (message.kind === "taskStarted") { currentMode = message.mode; activeTaskId = message.taskId; taskInProgress = true; progressTotal = message.total; progressProcessed = 0; progressFailed = 0; firstTaskError = ""; showProgressPanel(message.taskId, message.total, message.taskType); }
+  if (message.kind === "selectionResult" && message.requestId === selectionRequestId) { selectionRequestId = null; showPopover(message.text); }
+  if (message.kind === "selectionError" && message.requestId === selectionRequestId) { selectionRequestId = null; showPopover(errorMessage(message.error)); }
+  if (message.kind === "taskError" && (!message.session || message.session === session)) {
+    taskInProgress = false; stopDynamicMonitoring();
+    showPanel(errorMessage(message.error), [[ui.close, () => {}, "secondary", "close"], [ui.openSettings, () => chrome.runtime.sendMessage({ kind: "openSettings" } satisfies RuntimeMessage), "primary", "settings"]]);
+  }
+  if (message.kind === "taskStarted") {
+    if (message.session && message.session !== session) return;
+    staleResults = 0;
+    currentMode = message.mode;
+    activeTaskId = message.taskId;
+    taskInProgress = true;
+    progressTotal = message.total;
+    progressProcessed = progressFailed = 0;
+    firstTaskError = "";
+    showProgressPanel(message.taskId, message.taskType);
+  }
   if (message.kind === "nodeResult" && message.taskId === activeTaskId) { applyTranslation(message.nodeId, message.text); progressProcessed += 1; updateProgress(); }
   if (message.kind === "batchResult" && message.taskId === activeTaskId) {
     for (const result of message.results) applyTranslation(result.nodeId, result.text);
     progressProcessed += message.results.length;
     updateProgress();
   }
-  if (message.kind === "nodeFailed" && message.taskId === activeTaskId) { progressProcessed += 1; progressFailed += 1; firstTaskError ||= message.error; updateProgress(); }
+  if (message.kind === "nodeFailed" && message.taskId === activeTaskId) {
+    progressProcessed += message.count ?? 1;
+    progressFailed += message.count ?? 1;
+    firstTaskError ||= message.error;
+    updateProgress();
+  }
   if (message.kind === "taskFinished" && message.summary.taskId === activeTaskId) {
     taskInProgress = false;
     if (message.summary.performance) console.debug("[LLMWT performance]", message.summary.performance);
     showTaskSummary(message.summary);
     if (watchingDynamicContent && pendingDynamicNodes.size) scheduleDynamicTranslation();
   }
-  if (message.kind === "restorePage") restorePage();
+  if (message.kind === "restorePage") { selectionRequestId = null; removePopover(); restorePage(); }
 });
 
 function showTaskSummary(summary: TaskSummary) {
   if (summary.taskId !== activeTaskId) return;
-  cumulativeTranslated += summary.succeeded;
-  const failedPreview = summary.failed.slice(0, 3).map((node) => node.text.trim().slice(0, 40)).filter(Boolean).join(" · ");
-  const message = summary.cancelled ? `${ui.cancelled}: ${summary.succeeded}/${summary.total}.` : summary.failed.length ? formatMessage(ui.partialCompletion, { count: cumulativeTranslated, failed: summary.failed.length }) : formatMessage(ui.completion, { count: cumulativeTranslated });
-  const panel = showPanel(`${message}${failedPreview ? ` ${ui.failed}: ${failedPreview}` : ""}`, [[ui.restore, restorePage, "secondary", "restore"], ...(summary.failed.length ? [[ui.retry, () => { taskInProgress = true; chrome.runtime.sendMessage({ kind: "retryNodes", nodes: summary.failed } satisfies RuntimeMessage); }, "secondary", "retry"] as PanelButton] : [])]);
-  if (summary.failed.length && firstTaskError) {
+  activeTaskId = null;
+  cumulativeTranslated += Math.max(0, summary.succeeded - staleResults);
+  requestsUsed += summary.performance?.requests ?? 0;
+  for (const node of summary.failed) failures.set(node.id, node);
+  for (const [id] of failures) {
+    const target = nodeMap.get(id);
+    if (!target || currentSource(target) !== target.source) failures.delete(id);
+  }
+  if (firstTaskError) lastFailure = firstTaskError;
+  if (requestsUsed >= maxRequests || summary.cancelled) { stopDynamicMonitoring(); paused = true; }
+  for (const id of nodeMap.keys()) if (!failures.has(id)) nodeMap.delete(id);
+  for (const text of originalText.keys()) if (!text.isConnected) originalText.delete(text);
+  renderSummary(summary);
+}
+
+function renderSummary(summary: TaskSummary) {
+  const failed = Array.from(failures.values());
+  const exhausted = requestsUsed >= maxRequests;
+  const failedPreview = failed.slice(0, 3).map((node) => node.text.trim().slice(0, 40)).join(" · ");
+  let message = formatMessage(failed.length ? ui.partialCompletion : ui.completion, { count: cumulativeTranslated, failed: failed.length });
+  if (paused) message = `${ui.stopped} · ${cumulativeTranslated}`;
+  if (summary.cancelled) message = `${ui.cancelled} · ${summary.succeeded}/${summary.total}`;
+  const actions: PanelButton[] = [[ui.restore, restorePage, "secondary", "restore"]];
+  if (!paused) actions.push([ui.stopWatching, () => { stopDynamicMonitoring(); paused = true; renderSummary(summary); }, "secondary", "cancel"]);
+  if (failed.length && !exhausted) actions.push([ui.retry, () => {
+    if (!checkRoute()) return;
+    const nodes = failed.filter(({ id }) => {
+      const target = nodeMap.get(id);
+      return target && currentSource(target) === target.source;
+    });
+    failures.clear();
+    for (const node of nodes) failures.set(node.id, node);
+    if (!nodes.length) { renderSummary(summary); return; }
+    taskInProgress = true;
+    chrome.runtime.sendMessage({ kind: "retryNodes", nodes, session, remaining: maxRequests - requestsUsed } satisfies RuntimeMessage);
+  }, "primary", "retry"]);
+  const panel = showPanel(`${message}${failedPreview ? ` ${ui.failed}: ${failedPreview}` : ""}`, actions);
+  const usage = document.createElement("div");
+  usage.className = "llmwt-usage"; usage.textContent = `${ui.requests} · ${requestsUsed} / ${maxRequests}`;
+  panel.querySelector(".llmwt-panel-message")!.after(usage);
+  if (exhausted || failed.length && lastFailure) {
     const error = document.createElement("div");
-    error.className = "llmwt-panel-error"; error.setAttribute("role", "alert"); error.textContent = firstTaskError;
-    panel.querySelector(".llmwt-panel-message")!.after(error);
+    error.className = "llmwt-panel-error"; error.setAttribute("role", "alert");
+    error.textContent = exhausted ? ui.exhausted : errorMessage(lastFailure);
+    usage.after(error);
   }
 }

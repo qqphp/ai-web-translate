@@ -7,6 +7,7 @@ vi.mock("./shared/models", () => ({ fetchModels }));
 
 describe("profile connection test", () => {
   const stored: Record<string, unknown> = {};
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request: (_name: string, fn: () => unknown) => fn() } });
   const set = vi.fn(async (value: Record<string, unknown>) => Object.assign(stored, value));
   const sendMessage = vi.fn(async () => undefined);
   const writeText = vi.fn(async () => undefined);
@@ -20,7 +21,7 @@ describe("profile connection test", () => {
     vi.resetModules(); vi.clearAllMocks();
     Object.keys(stored).forEach((key) => delete stored[key]);
     document.body.innerHTML = '<main id="app"></main>';
-    globalThis.chrome = { storage: { local: { get: vi.fn(async () => stored), set } }, runtime: { sendMessage } } as unknown as typeof chrome;
+    globalThis.chrome = { storage: { local: { get: vi.fn(async () => structuredClone(stored)), set } }, runtime: { sendMessage } } as unknown as typeof chrome;
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     translate.mockResolvedValue("Hello");
     fetchModels.mockResolvedValue(["gpt-4o-mini", "gpt-4.1"]);
@@ -51,8 +52,8 @@ describe("profile connection test", () => {
     (document.querySelector("#translate-text") as HTMLButtonElement).click();
 
     await vi.waitFor(() => expect(document.querySelector(".translation-output")?.textContent).toContain("你好"));
-    expect(translate).toHaveBeenCalledWith(expect.objectContaining({ sourceLanguage: "en", targetLanguage: "zh-CN" }), "Hello");
-    expect((stored.settings as { translationHistory: unknown[] }).translationHistory).toHaveLength(1);
+    expect(translate).toHaveBeenCalledWith(expect.objectContaining({ sourceLanguage: "en", targetLanguage: "zh-CN" }), "Hello", expect.any(AbortSignal));
+    expect(stored.translationHistory).toHaveLength(1);
     expect(document.querySelectorAll(".history-card")).toHaveLength(1);
 
     (document.querySelector("#copy-result") as HTMLButtonElement).click();
@@ -69,7 +70,7 @@ describe("profile connection test", () => {
     expect(document.querySelector(".character-count")?.textContent).toContain("0");
   });
 
-  it("persists and activates a profile after a successful connection test", async () => {
+  it("only saves and activates a tested new profile after explicit save", async () => {
     await import("./options");
     await openSettings();
     await vi.waitFor(() => expect(document.querySelector("#test")).not.toBeNull());
@@ -80,6 +81,9 @@ describe("profile connection test", () => {
     const model = form.elements.namedItem("model") as HTMLSelectElement;
     model.add(new Option("demo", "demo")); model.value = "demo";
     (document.querySelector("#test") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(document.querySelector("#connection-status")?.textContent).toContain("Connected"));
+    expect(set).not.toHaveBeenCalled();
+    form.requestSubmit();
     await vi.waitFor(() => expect(set).toHaveBeenCalledOnce());
     expect(stored.settings).toMatchObject({ activeProfileId: expect.any(String), profiles: [expect.objectContaining({ name: "My API" })] });
     expect(sendMessage).toHaveBeenCalledWith({ kind: "profilesChanged" });
@@ -220,6 +224,23 @@ describe("profile connection test", () => {
     expect(set).not.toHaveBeenCalled();
   });
 
+  it("invalidates a slow request on edit and never saves a mismatched result", async () => {
+    stored.settings = { activeProfileId: "one", profiles: [{ id: "one", name: "Test", apiKey: "key", baseUrl: "https://test.example", model: "demo", sourceLanguage: "auto", targetLanguage: "zh-CN", mode: "replace" }] };
+    let finish!: (s: string) => void;
+    translate.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+    await import("./options");
+    await vi.waitFor(() => expect(document.querySelector("#translation-input")).not.toBeNull());
+    const input = document.querySelector<HTMLTextAreaElement>("#translation-input")!;
+    input.value = "Good morning"; input.dispatchEvent(new Event("input"));
+    document.querySelector<HTMLButtonElement>("#translate-text")!.click();
+    await vi.waitFor(() => expect(translate).toHaveBeenCalledOnce());
+    input.value = "Good night"; input.dispatchEvent(new Event("input"));
+    finish("早上好");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(document.querySelector(".translation-output")!.textContent).not.toContain("早上好");
+    expect(set).not.toHaveBeenCalled();
+  });
+
   it("loads and saves an existing profile without fetching models again", async () => {
     const existing = { id: "one", name: "Existing", baseUrl: "https://relay.example/openai/v1/", apiKey: "secret", model: "existing-model", sourceLanguage: "en", targetLanguage: "zh-CN", mode: "replace" };
     stored.settings = { activeProfileId: "one", profiles: [existing] };
@@ -234,20 +255,20 @@ describe("profile connection test", () => {
     expect(fetchModels).not.toHaveBeenCalled();
   });
 
-  it("places privacy and store review notices beneath the save actions", async () => {
+  it("places privacy and fee notices beneath the save actions", async () => {
     stored.settings = { activeProfileId: null, profiles: [], uiLocale: "zh-CN" };
     await import("./options");
     await openSettings();
-    expect(document.querySelector(".form-actions + .credential-notice")?.textContent).toContain("服务密钥仅保存在当前浏览器本地");
-    expect(document.querySelector(".credential-notice")?.textContent).toContain("已通过 Chrome 网上应用店审核");
+    expect(document.querySelector(".form-actions ~ .credential-notice")?.textContent).toContain("服务密钥仅保存在当前浏览器本地");
+    expect(document.querySelector(".credential-notice")?.textContent).toContain("模型服务商可能");
     expect(document.querySelector("#base-url-hint")?.textContent).toContain("https://example.com/openai/v1");
   });
 
-  it("adds accessible blog and source cards immediately below the about hero", async () => {
+  it("offers accessible blog and source links alongside help", async () => {
     await import("./options");
     await vi.waitFor(() => expect(document.querySelector("#about-tab")).not.toBeNull());
     document.querySelector<HTMLButtonElement>("#about-tab")!.click();
-    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".about-hero + .about-links a"));
+    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".about-links a"));
     expect(links.map((link) => link.href)).toEqual(["https://qqphp.com/", "https://github.com/qqphp/ai-web-translate"]);
     for (const link of links) {
       expect(link.target).toBe("_blank");
@@ -257,7 +278,7 @@ describe("profile connection test", () => {
     expect(document.querySelector(".brand-icon svg")?.innerHTML).not.toContain("circle");
   });
 
-  it("switches the active profile with one click", async () => {
+  it("separates editing a profile from activating it", async () => {
     stored.settings = { activeProfileId: "one", profiles: [
       { id: "one", name: "One", baseUrl: "https://one.example/v1", apiKey: "1", model: "m1", sourceLanguage: "English", targetLanguage: "Chinese", mode: "replace" },
       { id: "two", name: "Two", baseUrl: "https://two.example/v1", apiKey: "2", model: "m2", sourceLanguage: "English", targetLanguage: "Japanese", mode: "preserve" }
@@ -265,7 +286,10 @@ describe("profile connection test", () => {
     await import("./options");
     await openSettings();
     await vi.waitFor(() => expect(document.querySelectorAll(".profile")).toHaveLength(2));
-    (document.querySelectorAll<HTMLButtonElement>(".profile")[1]).click();
+    document.querySelectorAll<HTMLButtonElement>(".profile")[1].click();
+    expect(set).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+    document.querySelector<HTMLButtonElement>("#activate")!.click();
     await vi.waitFor(() => {
       expect((stored.settings as { activeProfileId: string }).activeProfileId).toBe("two");
       expect(sendMessage).toHaveBeenCalledWith({ kind: "profilesChanged" });
@@ -279,8 +303,8 @@ describe("profile connection test", () => {
     const selector = document.querySelector<HTMLSelectElement>("#ui-locale")!;
     selector.value = "zh-CN"; selector.dispatchEvent(new Event("change"));
     await vi.waitFor(() => {
-      expect((stored.settings as { uiLocale: string }).uiLocale).toBe("zh-CN");
-      expect(document.title).toBe("AI大模型-沉浸式翻译-免费-极简");
+      expect(stored.uiLocale).toBe("zh-CN");
+      expect(document.title).toBe("沉浸式翻译");
       expect(document.querySelector(".locale")?.textContent).toContain("界面语言");
     });
   });
@@ -295,20 +319,18 @@ describe("profile connection test", () => {
     expect(targetValues).toHaveLength(17); expect(targetValues).not.toContain("auto");
   });
 
-  it("offers every target language for the interface and keeps the fixed language subtitle", async () => {
+  it("offers every target language for the interface with an accessible label", async () => {
     await import("./options");
     await openSettings();
     await vi.waitFor(() => expect(document.querySelector("#ui-locale")).not.toBeNull());
     const values = Array.from(document.querySelectorAll<HTMLOptionElement>("#ui-locale option"), (option) => option.value);
     expect(values).toHaveLength(18);
     expect(values.slice(1)).toEqual(["zh-CN", "zh-TW", "en", "ja", "ko", "fr", "de", "es", "pt", "ru", "ar", "it", "th", "vi", "id", "hi", "tr"]);
-    expect(document.querySelector(".locale-copy strong")?.textContent).toBe("Interface language");
-    expect(document.querySelector(".locale-copy small")?.textContent).toBe("language");
+    expect(document.querySelector(".locale-copy")?.textContent).toBe("Interface language");
     const selector = document.querySelector<HTMLSelectElement>("#ui-locale")!;
     selector.value = "ar"; selector.dispatchEvent(new Event("change"));
     await vi.waitFor(() => expect(document.documentElement.dir).toBe("rtl"));
-    expect(document.querySelector(".locale-copy strong")?.textContent).toBe("لغة الواجهة");
-    expect(document.querySelector(".locale-copy small")?.textContent).toBe("language");
+    expect(document.querySelector(".locale-copy")?.textContent).toBe("لغة الواجهة");
   });
 
   it("shows an icon on every settings-page button and provides the about tab", async () => {
@@ -317,8 +339,8 @@ describe("profile connection test", () => {
     await vi.waitFor(() => expect(document.querySelector("#about-tab")).not.toBeNull());
     expect(Array.from(document.querySelectorAll("button")).every((button) => button.querySelector("svg"))).toBe(true);
     (document.querySelector("#about-tab") as HTMLButtonElement).click();
-    expect(document.querySelector(".about")?.textContent).toContain("All-in-one AI translation");
-    expect(document.querySelector(".about")?.textContent).toContain("Built only for translation");
+    expect(document.querySelector(".about")?.textContent).toContain("Quick start");
+    expect(document.querySelector(".about")?.textContent).toContain("Right-click");
     expect(Array.from(document.querySelectorAll("button")).every((button) => button.querySelector("svg"))).toBe(true);
   });
 

@@ -1,8 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 describe("page translation entry", () => {
   const sendMessage = vi.fn();
   const addListener = vi.fn();
+
+  afterEach(() => {
+    addListener.mock.calls[0]?.[0]?.({ kind: "restorePage" });
+  });
 
   beforeEach(() => {
     vi.resetModules(); vi.clearAllMocks();
@@ -48,14 +52,19 @@ describe("page translation entry", () => {
     await import("./content");
     const handler = addListener.mock.calls[0][0] as (message: unknown) => void;
     const node = { id: "node-0", text: "Skip to main content" };
+    document.querySelector("p")!.textContent = node.text;
     handler({ kind: "preparePage", mode: "replace", maxRequests: 200 });
     handler({ kind: "taskStarted", taskId: "failed-page", total: 1, mode: "replace", taskType: "initial" });
     handler({ kind: "nodeFailed", taskId: "failed-page", node, error: "API request failed (401). Check your profile and API service." });
     handler({ kind: "nodeFailed", taskId: "old-page", node, error: "Stale error" });
     handler({ kind: "taskFinished", summary: { taskId: "failed-page", total: 1, succeeded: 0, failed: [node], cancelled: false } });
-    expect(document.querySelector('.llmwt-panel-error[role="alert"]')?.textContent).toContain("API request failed (401)");
+    expect(document.querySelector('.llmwt-panel-error[role="alert"]')?.textContent).toContain("401");
     expect(document.querySelector(".llmwt-panel-message")?.textContent).toContain("Skip to main content");
+    handler({ kind: "taskStarted", taskId: "append", total: 1, mode: "replace", taskType: "append" });
+    handler({ kind: "taskFinished", summary: { taskId: "append", total: 1, succeeded: 1, failed: [], cancelled: false } });
+    expect(document.querySelector(".llmwt-panel-error")).not.toBeNull();
     handler({ kind: "taskStarted", taskId: "next-page", total: 1, mode: "replace", taskType: "retry" });
+    handler({ kind: "nodeResult", taskId: "next-page", nodeId: node.id, text: "ok" });
     handler({ kind: "taskFinished", summary: { taskId: "next-page", total: 1, succeeded: 1, failed: [], cancelled: false } });
     expect(document.querySelector(".llmwt-panel-error")).toBeNull();
     handler({ kind: "restorePage" });
@@ -116,6 +125,45 @@ describe("page translation entry", () => {
     }, { timeout: 2_000 });
   });
 
+  it("keeps editable drafts and invisible descendants out of both modes", async () => {
+    document.body.innerHTML = '<p>Public</p><div contenteditable><p>draft</p></div><div role="textbox">reply</div><div style="opacity:0"><span>hidden</span></div>';
+    await import("./content");
+    const handle = addListener.mock.calls[0][0];
+    for (const mode of ["replace", "preserve"]) {
+      handle({ kind: "preparePage", mode, maxRequests: 200 });
+      expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: "node-0", text: "Public" }] }));
+      handle({ kind: "restorePage" });
+    }
+  });
+
+  it("rejects stale results and restores only its own changes", async () => {
+    document.body.innerHTML = "<p>Go <b>now</b> please.</p>";
+    await import("./content");
+    const handle = addListener.mock.calls[0][0];
+    handle({ kind: "preparePage", mode: "replace", maxRequests: 200 });
+    handle({ kind: "taskStarted", taskId: "one", mode: "replace", total: 3 });
+    const b = document.querySelector("b")!;
+    b.firstChild!.nodeValue = "soon";
+    handle({ kind: "batchResult", taskId: "one", results: [{ nodeId: "node-0", text: "Allez" }, { nodeId: "node-1", text: "maintenant" }, { nodeId: "node-2", text: "svp." }] });
+    expect(document.querySelector("p")!.textContent).toBe("Allez soon svp.");
+    b.nextSibling!.nodeValue = " again.";
+    handle({ kind: "restorePage" });
+    expect(document.querySelector("p")!.textContent).toBe("Go soon again.");
+  });
+
+  it("retranslates the entire bilingual paragraph after one word changes", async () => {
+    document.body.innerHTML = "<p>One <b>small</b> step.</p>";
+    await import("./content");
+    const handle = addListener.mock.calls[0][0];
+    handle({ kind: "preparePage", mode: "preserve", maxRequests: 200 });
+    handle({ kind: "taskStarted", taskId: "one", mode: "preserve", total: 1 });
+    handle({ kind: "nodeResult", taskId: "one", nodeId: "node-0", text: "译文" });
+    handle({ kind: "taskFinished", summary: { taskId: "one", succeeded: 1, failed: [] } });
+    document.querySelector("b")!.firstChild!.nodeValue = "big";
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ kind: "appendPage", nodes: [expect.objectContaining({ text: "One big step." })] })));
+    handle({ kind: "restorePage" });
+  });
+
   it("skips code, form controls, buttons, and hidden text", async () => {
     document.body.innerHTML = '<article><p>Reader text</p><pre>const x = 1</pre><input value="Form text"><button>Button text</button><p style="display:none">Hidden text</p></article>';
     await import("./content");
@@ -160,16 +208,9 @@ describe("page translation entry", () => {
   });
 
   it("uses the saved interface language for the in-page panel", async () => {
-    const storageChangeListener = vi.fn();
-    globalThis.chrome = {
-      runtime: { onMessage: { addListener }, sendMessage, openOptionsPage: vi.fn() },
-      i18n: { getUILanguage: () => "en" },
-      storage: { local: { get: vi.fn(async () => ({ settings: { uiLocale: "fr" } })) }, onChanged: { addListener: storageChangeListener } }
-    } as unknown as typeof chrome;
     await import("./content");
-    await vi.waitFor(() => expect(storageChangeListener).toHaveBeenCalledOnce());
-    const handler = addListener.mock.calls[0][0] as (message: unknown) => void;
-    handler({ kind: "preparePage", mode: "replace", maxRequests: 200 });
+    const handler = addListener.mock.calls[0][0];
+    handler({ kind: "preparePage", mode: "replace", uiLocale: "fr", maxRequests: 200 });
     expect(document.querySelector(".llmwt-panel-message")?.textContent).toContain("jusqu’à 200 requêtes");
     handler({ kind: "restorePage" });
   });

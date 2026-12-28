@@ -41,23 +41,24 @@ export type PageTaskType = "initial" | "append" | "retry";
 
 export type RuntimeMessage =
   | { kind: "translateSelection"; requestId: string; text: string }
-  | { kind: "translateSelectionFromMenu"; text: string }
+  | { kind: "translateSelectionFromMenu"; uiLocale?: UiLocalePreference; text: string }
   | { kind: "cancelSelection"; requestId: string }
   | { kind: "profilesChanged" }
-  | { kind: "startPage"; nodes: PageNode[]; scanMs?: number }
-  | { kind: "appendPage"; nodes: PageNode[] }
+  | { kind: "openSettings" }
+  | { kind: "startPage"; nodes: PageNode[]; session?: string; scanMs?: number }
+  | { kind: "appendPage"; nodes: PageNode[]; session?: string; remaining?: number }
   | { kind: "cancelTask"; taskId: string }
-  | { kind: "retryNodes"; nodes: PageNode[] }
+  | { kind: "retryNodes"; nodes: PageNode[]; session?: string; remaining?: number }
   | { kind: "restorePage" }
-  | { kind: "preparePage"; mode: TranslationMode; maxRequests: number }
+  | { kind: "preparePage"; uiLocale?: UiLocalePreference; mode: TranslationMode; maxRequests: number }
   | { kind: "pagePrepared"; count: number }
   | { kind: "selectionResult"; requestId: string; text: string }
   | { kind: "selectionChunk"; requestId: string; text: string }
   | { kind: "selectionError"; requestId: string; error: string }
-  | { kind: "taskStarted"; taskId: string; total: number; mode: TranslationMode; taskType: PageTaskType }
+  | { kind: "taskStarted"; taskId: string; session?: string; total: number; mode: TranslationMode; taskType: PageTaskType }
   | { kind: "nodeResult"; taskId: string; nodeId: string; text: string }
   | { kind: "batchResult"; taskId: string; results: TranslationResult[] }
-  | { kind: "nodeFailed"; taskId: string; node: PageNode; error: string }
+  | { kind: "nodeFailed"; taskId: string; node: PageNode; count?: number; error: string }
   | { kind: "taskFinished"; summary: TaskSummary }
-  | { kind: "taskError"; error: string }
+  | { kind: "taskError"; uiLocale?: UiLocalePreference; session?: string; error: string }
   | { kind: "notice"; message: string };
