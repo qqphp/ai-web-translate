@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import styles from "./content.css?inline";
-import type { PageNode, PageTaskType, RuntimeMessage, TaskSummary, TranslationMode } from "./shared/types";
+import type { PageNode, PageTaskType, RuntimeMessage, TaskSummary, TranslationMode, TranslationResult } from "./shared/types";
 import { contentMessages } from "./generated/content-locales";
 
 const ATTR = "data-llm-web-translator";
@@ -189,8 +189,7 @@ function scheduleDynamicTranslation() {
 }
 
 function queueDynamicText(text: Text) {
-  if (!watchingDynamicContent || !text.isConnected || !text.data.trim() || !isVisible(text)) return;
-  if (trackedText.get(text) === text.data) return;
+  if (!watchingDynamicContent || trackedText.get(text) === text.data || !text.data.trim() || !isVisible(text)) return;
   if (currentMode === "replace") originalText.delete(text);
   trackedText.set(text, text.data);
   pendingDynamicNodes.add(text);
@@ -375,9 +374,16 @@ function matchSourceStyle(result: HTMLElement, source: HTMLElement) {
   result.style.setProperty("margin-inline-start", "0");
 }
 
-function applyTranslation(nodeId: string, translation: string) {
+function applyTranslations(results: TranslationResult[]) {
+  if (!checkRoute()) return;
+  // Finish visibility and style reads before the first DOM write invalidates layout.
+  const writes = results.map(prepareTranslation);
+  for (const write of writes) write?.();
+}
+
+function prepareTranslation({ nodeId, text: translation }: TranslationResult) {
   const target = nodeMap.get(nodeId);
-  if (!target || !checkRoute() || currentSource(target) !== target.source) { staleResults++; return; }
+  if (!target || currentSource(target) !== target.source) { staleResults++; return; }
   failures.delete(nodeId);
   if (target.kind === "text") {
     const node = target.node;
@@ -387,8 +393,7 @@ function applyTranslation(nodeId: string, translation: string) {
     const trailing = target.source.match(/\s*$/)?.[0] ?? "";
     const value = leading + translation.trim() + trailing;
     trackedText.set(node, value);
-    node.data = value;
-    return;
+    return () => { node.data = value; };
   }
   const source = target.element;
   if (!source.isConnected) return;
@@ -397,11 +402,13 @@ function applyTranslation(nodeId: string, translation: string) {
     result = document.createElement("span");
     result.setAttribute(ATTR, "translation");
     result.className = "llmwt-translation";
-    source.append(result);
-    preservedTranslations.set(source, result);
     matchSourceStyle(result, source);
+    preservedTranslations.set(source, result);
   }
-  result.textContent = translation;
+  return () => {
+    result.textContent = translation;
+    if (!result.isConnected) source.append(result);
+  };
 }
 
 function restorePage() {
@@ -468,9 +475,9 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage) => {
     firstTaskError = "";
     showProgressPanel(message.taskId, message.taskType);
   }
-  if (message.kind === "nodeResult" && message.taskId === activeTaskId) { applyTranslation(message.nodeId, message.text); progressProcessed += 1; updateProgress(); }
+  if (message.kind === "nodeResult" && message.taskId === activeTaskId) { applyTranslations([message]); progressProcessed += 1; updateProgress(); }
   if (message.kind === "batchResult" && message.taskId === activeTaskId) {
-    for (const result of message.results) applyTranslation(result.nodeId, result.text);
+    applyTranslations(message.results);
     progressProcessed += message.results.length;
     updateProgress();
   }

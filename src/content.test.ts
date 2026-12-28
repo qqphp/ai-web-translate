@@ -136,6 +136,24 @@ describe("page translation entry", () => {
     }
   });
 
+  it.each(["replace", "preserve"])("checks all %s sources before mutating a batch", async (mode) => {
+    document.body.innerHTML = "<p>One</p><p>Two</p>";
+    await import("./content");
+    const handle = addListener.mock.calls[0][0];
+    handle({ kind: "preparePage", mode, maxRequests: 200 });
+    handle({ kind: "taskStarted", taskId: "batch", mode, total: 2 });
+    const [first, last] = Array.from(document.querySelectorAll("p"));
+    const reads: string[] = [];
+    const rects = last.getClientRects.bind(last);
+    Object.defineProperty(last, "getClientRects", { value: () => { reads.push(first.textContent!); return rects(); } });
+    handle({ kind: "batchResult", taskId: "batch", results: [
+      { nodeId: "node-0", text: "一" }, { nodeId: "node-1", text: "二" }
+    ] });
+    expect(reads).toEqual(["One"]);
+    expect(first.textContent).toContain("一");
+    expect(last.textContent).toContain("二");
+  });
+
   it("rejects stale results and restores only its own changes", async () => {
     document.body.innerHTML = "<p>Go <b>now</b> please.</p>";
     await import("./content");
