@@ -26,9 +26,8 @@ header { background: white; border-bottom: 1px solid var(--line); }
 .brand, .tab, .locale, .button, .ghost, .icon-button, .quick-model, .translation-languages label,
 .toolbar, .result-actions, .history-head, .history-head h2, .history-actions, .workspace-title, .model-required, .section-heading, .form-actions, .dialog-actions, .about-links a { display: flex; align-items: center; gap: 8px; }
 .brand { font-size: 19px; font-weight: 750; letter-spacing: -.04em; gap: 11px; line-height: 1.2; }
-.brand-icon, .profile-leading, .help-item > span { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 12px; }
-.brand-icon { color: white; background: linear-gradient(135deg,#7b64f2,#4936be); box-shadow: 0 3px 9px #6252ce33; }
-.brand-icon .icon { width: 25px; height: 25px; }
+.profile-leading, .help-item > span { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 12px; }
+.brand-icon { width: 38px; height: 38px; flex: none; filter: drop-shadow(0 3px 4px #6553af23); }
 .tabs { display: flex; align-self: stretch; gap: clamp(10px,2.4vw,32px); }
 .tab { padding: 0 12px; min-height: 72px; font-weight: 600; color: #676b83; position: relative; justify-content: center; }
 .tab.active, .tab:hover { color: var(--accent); }
@@ -166,7 +165,7 @@ kbd { padding: 1px 6px; border-radius: 5px; background: #fff2; color: inherit; f
 }
 @media (max-width: 760px) {
   .header-row { grid-template-columns: 1fr auto; row-gap: 4px; padding-top: 13px; }
-  .brand-icon { width: 33px; height: 33px; border-radius: 10px; }
+  .brand-icon { width: 33px; height: 33px; }
   .tabs { grid-row: 2; grid-column: 1/-1; }
   .tab { font-size: 14px; min-height: 46px; flex: 1; padding: 5px 0; gap: 5px; overflow-wrap: anywhere; }
   .locale select { max-width: 117px; }

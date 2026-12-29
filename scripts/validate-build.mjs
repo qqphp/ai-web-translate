@@ -17,11 +17,15 @@ for (const permission of ["storage", "contextMenus"]) if (!manifest.permissions?
 if (!manifest.content_scripts?.some((entry) => entry.js?.includes("content.js"))) {
   throw new Error("dist/manifest.json does not declare content.js.");
 }
-if (manifest.icons?.["16"] !== manifest.action?.default_icon?.["16"]) {
-  throw new Error("The context-menu extension icon and toolbar icon must use the same 16px asset.");
+const options = await readFile(new URL("../dist/options.html", import.meta.url), "utf8");
+for (const size of [16, 32, 48, 128]) {
+  const path = manifest.icons?.[size];
+  if (path !== `icons/icon-${size}.png`) throw new Error(`Unexpected ${size}px extension icon.`);
+  await access(new URL(`../dist/${path}`, import.meta.url));
+  if (size <= 32 && (manifest.action?.default_icon?.[size] !== path || !options.includes(`href="/${path}"`))) {
+    throw new Error(`The tab and toolbar must share the ${size}px extension icon.`);
+  }
 }
-
-await Promise.all([16, 32, 48, 128].map((size) => access(new URL(`../dist/icons/icon-${size}.png`, import.meta.url))));
 
 const expectedLocales = ["ar", "de", "en", "es", "fr", "hi", "id", "it", "ja", "ko", "pt_BR", "ru", "th", "tr", "vi", "zh_CN", "zh_TW"];
 const builtLocales = (await readdir(new URL("../dist/_locales/", import.meta.url))).sort();

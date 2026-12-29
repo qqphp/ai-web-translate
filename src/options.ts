@@ -5,6 +5,7 @@ import { localeNames, setLocale, t } from "./shared/i18n";
 import { LANGUAGE_OPTIONS, normalizeLanguage } from "./shared/languages";
 import { addTranslationHistory, getTranslationHistory } from "./shared/translation-history";
 import type { Profile, Settings, TranslationHistoryEntry, TranslationMode, UiLocale, UiLocalePreference } from "./shared/types";
+import brandUrl from "./brand.svg";
 import "./options.css";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -44,7 +45,6 @@ const iconPaths = {
   clear: '<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/>',
   history: '<path d="M4 12a8 8 0 1 0 2-5.3L4 9M4 4v5h5M12 8v5l3 2"/>',
   download: '<path d="M12 3v12m0 0 4-4m-4 4-4-4M5 19h14"/>',
-  brand: '<path d="M3 5h8v6H3zM7 2v12M13 21l4-11 4 11M14.5 17h5M3 18h7l-2-2M21 6h-7l2 2"/>',
   blog: '<path d="M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h5"/>',
   code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/>',
   external: '<path d="M14 4h6v6m0-6L10 14M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/>'
@@ -467,7 +467,7 @@ function render() {
   document.title = t("shortName");
   app.innerHTML = `
     <header><div class="header-row">
-      <div class="brand"><span class="brand-icon">${icon("brand")}</span>${t("shortName")}</div>
+      <div class="brand"><img class="brand-icon" src="${brandUrl}" alt="" />${t("shortName")}</div>
       ${renderTabs()}
       <label class="locale" for="ui-locale">${icon("globe")}<span class="locale-copy">${t("uiLanguage")}</span>
         <select id="ui-locale">${uiLanguageOptions(settings.uiLocale)}</select>

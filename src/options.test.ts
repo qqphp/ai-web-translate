@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import brandUrl from "./brand.svg";
 
 const translate = vi.fn();
 vi.mock("./shared/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("./shared/api")>()), translate }));
@@ -275,7 +276,9 @@ describe("profile connection test", () => {
       expect(link.rel).toBe("noopener noreferrer");
       expect(link.querySelector("svg")).not.toBeNull();
     }
-    expect(document.querySelector(".brand-icon svg")?.innerHTML).not.toContain("circle");
+    const brand = document.querySelector(".brand img.brand-icon");
+    expect(brand?.getAttribute("src")).toBe(brandUrl);
+    expect(brand?.getAttribute("alt")).toBe("");
   });
 
   it("separates editing a profile from activating it", async () => {

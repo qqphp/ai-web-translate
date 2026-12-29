@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="ink-violet" x1="0" y1="0" x2=".82" y2="1">
+      <stop stop-color="#856BFF"/>
+      <stop offset=".52" stop-color="#644CED"/>
+      <stop offset="1" stop-color="#4934BE"/>
+    </linearGradient>
+    <linearGradient id="ink-paper" x1=".2" x2=".83" y2="1">
+      <stop stop-color="#F6F3FF"/>
+      <stop offset="1" stop-color="#CEC5FF"/>
+    </linearGradient>
+  </defs>
+  <g transform="rotate(-9 46 50)">
+    <rect x="8" y="8" width="76" height="84" rx="18" fill="url(#ink-paper)" stroke="#9886F1" stroke-width="3.8"/>
+    <path d="M40 20l3 5M21 33h44M54 34C51 49 39 60 23 66M30 41Q39 55 58 65" stroke="#5840C6" stroke-width="6.4" stroke-linecap="round" fill="none"/>
+  </g>
+  <g transform="translate(2 2) rotate(8 84 81)">
+    <rect x="46" y="41" width="75" height="80" rx="19" fill="#4027AC"/>
+    <rect x="46" y="38" width="75" height="80" rx="19" fill="url(#ink-violet)"/>
+    <path d="M64 100L80.2 59Q83.6 51.3 87 59L103 100M71 85H96" stroke="#FFF" stroke-width="8.7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+</svg>
