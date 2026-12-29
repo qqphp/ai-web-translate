@@ -88,6 +88,10 @@ Browser-restricted pages cannot run extension content scripts. Examples include 
 
 See [PRIVACY.md](PRIVACY.md) for details.
 
+## License
+
+This project is licensed under the [MIT License](LICENSE). Copyright © 2026 开发阿雷 (qqphp).
+
 ## Development
 
 ### Commands

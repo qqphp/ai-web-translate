@@ -22,7 +22,7 @@ if ($outputPath -eq $distPath -or $outputPath.StartsWith($distPrefix, [StringCom
 
 $manifestPath = Join-Path $distPath "manifest.json"
 $packagePath = Join-Path $projectRoot "package.json"
-$requiredFiles = @("manifest.json", "background.js", "content.js", "options.html", "options.js")
+$requiredFiles = @("manifest.json", "background.js", "content.js", "options.html", "options.js", "LICENSE")
 
 foreach ($relativePath in $requiredFiles) {
   $requiredPath = Join-Path $distPath $relativePath

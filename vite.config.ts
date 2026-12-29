@@ -1,6 +1,14 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  plugins: [{
+    name: "include-license",
+    apply: "build",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "LICENSE", source: readFileSync(new URL("./LICENSE", import.meta.url)) });
+    }
+  }],
   build: {
     outDir: "dist",
     emptyOutDir: true,

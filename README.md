@@ -90,6 +90,10 @@ Base URL 必须使用 HTTPS；仅 `localhost`、`127.0.0.1` 和 `[::1]` 允许 H
 
 更多信息请参阅 [PRIVACY.md](PRIVACY.md)。
 
+## 开源许可证
+
+本项目采用 [MIT 许可证](LICENSE)。版权所有 © 2026 开发阿雷（qqphp）。
+
 ## 开发
 
 ### 常用命令
