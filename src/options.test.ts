@@ -22,7 +22,7 @@ describe("profile connection test", () => {
     vi.resetModules(); vi.clearAllMocks();
     Object.keys(stored).forEach((key) => delete stored[key]);
     document.body.innerHTML = '<main id="app"></main>';
-    globalThis.chrome = { storage: { local: { get: vi.fn(async () => structuredClone(stored)), set } }, runtime: { sendMessage } } as unknown as typeof chrome;
+    globalThis.chrome = { storage: { local: { get: vi.fn(async () => structuredClone(stored)), set } }, runtime: { sendMessage, getManifest: () => ({ version: "3.4.5" }) } } as unknown as typeof chrome;
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     translate.mockResolvedValue("Hello");
     fetchModels.mockResolvedValue(["gpt-4o-mini", "gpt-4.1"]);
@@ -265,11 +265,32 @@ describe("profile connection test", () => {
     expect(document.querySelector("#base-url-hint")?.textContent).toContain("https://example.com/openai/v1");
   });
 
+  it("keeps the developer byline and translated tags in the header", async () => {
+    stored.settings = { activeProfileId: null, profiles: [], uiLocale: "zh-CN" };
+    await import("./options");
+    await openSettings();
+    const author = document.querySelector<HTMLAnchorElement>(".brand a")!;
+    expect(author.textContent).toBe("by 开发阿雷");
+    expect(author.href).toBe("https://qqphp.com/");
+    expect(author.target).toBe("_blank");
+    expect(author.rel).toBe("noopener noreferrer");
+    const tags = () => Array.from(document.querySelectorAll(".brand-tags span"), tag => tag.textContent);
+    expect(tags()).toEqual(["极速", "免费", "开源"]);
+    const language = document.querySelector<HTMLSelectElement>("#ui-locale")!;
+    language.value = "en";
+    language.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(tags()).toEqual(["Fast", "Free", "Open source"]));
+    expect(document.querySelector(".brand a")?.textContent).toBe("by 开发阿雷");
+  });
+
   it("offers accessible blog and source links alongside help", async () => {
+    stored.settings = { activeProfileId: null, profiles: [], uiLocale: "zh-CN" };
     await import("./options");
     await vi.waitFor(() => expect(document.querySelector("#about-tab")).not.toBeNull());
     document.querySelector<HTMLButtonElement>("#about-tab")!.click();
-    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".about-links a"));
+    expect(document.querySelector(".about footer")?.textContent).toContain("由阿雷开发与维护");
+    expect(document.querySelector(".about footer")?.textContent).toContain("沉浸式翻译 · v3.4.5");
+    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".about footer .about-links a"));
     expect(links.map((link) => link.href)).toEqual(["https://qqphp.com/", "https://github.com/qqphp/ai-web-translate"]);
     for (const link of links) {
       expect(link.target).toBe("_blank");

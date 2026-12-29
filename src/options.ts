@@ -9,6 +9,7 @@ import brandUrl from "./brand.svg";
 import "./options.css";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
+const blogUrl = "https://qqphp.com/";
 let settings: Settings;
 let editing: Profile | null = null;
 let activeTab: "translate" | "settings" | "about" = "translate";
@@ -210,10 +211,16 @@ function renderAbout(): string {
     </div>
     <div class="troubleshoot"><h2>${t("connectionFailed")}</h2>
       <p><b>401 / 403</b> ${t("authError")}</p><p><b>429</b> ${t("rateLimit")}</p><p><b>URL</b> ${t("baseUrlHint")}</p></div>
-    <div class="about-links">
-      <a href="https://qqphp.com/" target="_blank" rel="noopener noreferrer">${icon("blog")}${t("technicalBlog")}${icon("external")}</a>
-      <a href="https://github.com/qqphp/ai-web-translate" target="_blank" rel="noopener noreferrer">${icon("code")}${t("sourceCode")}${icon("external")}</a>
-    </div>
+    <footer class="developer">
+      <div class="developer-info">
+        <span class="developer-avatar" aria-hidden="true">雷</span>
+        <div><h2>${t("developerCredit")}</h2><small>${t("shortName")} · <bdi>v${chrome.runtime.getManifest().version}</bdi></small></div>
+      </div>
+      <div class="about-links">
+        <a href="${blogUrl}" target="_blank" rel="noopener noreferrer">${icon("blog")}${t("technicalBlog")}${icon("external")}</a>
+        <a href="https://github.com/qqphp/ai-web-translate" target="_blank" rel="noopener noreferrer">${icon("code")}${t("sourceCode")}${icon("external")}</a>
+      </div>
+    </footer>
   </section>`;
 }
 
@@ -467,7 +474,13 @@ function render() {
   document.title = t("shortName");
   app.innerHTML = `
     <header><div class="header-row">
-      <div class="brand"><img class="brand-icon" src="${brandUrl}" alt="" />${t("shortName")}</div>
+      <div class="brand">
+        <img class="brand-icon" src="${brandUrl}" alt="" />
+        <div>
+          <div class="brand-title">${t("shortName")}<a href="${blogUrl}" dir="ltr" title="${escape(t("technicalBlog"))}" target="_blank" rel="noopener noreferrer">by <strong>开发阿雷</strong></a></div>
+          <div class="brand-tags"><span>${t("tagFast")}</span><span title="${escape(t("cost"))}">${t("featureFree")}</span><span>${t("tagOpenSource")}</span></div>
+        </div>
+      </div>
       ${renderTabs()}
       <label class="locale" for="ui-locale">${icon("globe")}<span class="locale-copy">${t("uiLanguage")}</span>
         <select id="ui-locale">${uiLanguageOptions(settings.uiLocale)}</select>

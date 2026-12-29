@@ -2,6 +2,9 @@ import type { UiLocale } from "./types";
 
 export const uiMessages = {
   "en": {
+    tagFast: "Fast",
+    tagOpenSource: "Open source",
+    developerCredit: "Developed and maintained by Alei",
     swap: "Swap languages",
     activate: "Activate",
     tested: "Connected. Save when ready.",
@@ -30,6 +33,9 @@ export const uiMessages = {
     emptyResult: "Translation will appear here"
   },
   "zh-CN": {
+    tagFast: "极速",
+    tagOpenSource: "开源",
+    developerCredit: "由阿雷开发与维护",
     swap: "交换语言",
     activate: "启用",
     tested: "连接成功，可保存此档案。",
@@ -58,6 +64,9 @@ export const uiMessages = {
     emptyResult: "译文将在这里显示"
   },
   "zh-TW": {
+    tagFast: "極速",
+    tagOpenSource: "開源",
+    developerCredit: "由阿雷開發與維護",
     swap: "交換語言",
     activate: "啟用",
     tested: "連線成功，可儲存設定檔。",
@@ -86,6 +95,9 @@ export const uiMessages = {
     emptyResult: "譯文會顯示在這裡"
   },
   "ja": {
+    tagFast: "高速",
+    tagOpenSource: "オープンソース",
+    developerCredit: "開発・メンテナンス：阿雷",
     swap: "言語を入れ替え",
     activate: "有効にする",
     tested: "接続しました。保存できます。",
@@ -114,6 +126,9 @@ export const uiMessages = {
     emptyResult: "ここに訳文が表示されます"
   },
   "ko": {
+    tagFast: "고속",
+    tagOpenSource: "오픈 소스",
+    developerCredit: "개발 및 유지 관리 · Alei",
     swap: "언어 전환",
     activate: "활성화",
     tested: "연결됐습니다. 저장할 수 있습니다.",
@@ -142,6 +157,9 @@ export const uiMessages = {
     emptyResult: "번역이 여기에 표시됩니다"
   },
   "fr": {
+    tagFast: "Rapide",
+    tagOpenSource: "Open source",
+    developerCredit: "Développement et maintenance par Alei",
     swap: "Inverser les langues",
     activate: "Activer",
     tested: "Connexion réussie. Vous pouvez enregistrer.",
@@ -170,6 +188,9 @@ export const uiMessages = {
     emptyResult: "La traduction s’affichera ici"
   },
   "de": {
+    tagFast: "Schnell",
+    tagOpenSource: "Quelloffen",
+    developerCredit: "Entwicklung und Pflege durch Alei",
     swap: "Sprachen tauschen",
     activate: "Aktivieren",
     tested: "Verbunden. Jetzt speichern.",
@@ -198,6 +219,9 @@ export const uiMessages = {
     emptyResult: "Hier erscheint die Übersetzung"
   },
   "es": {
+    tagFast: "Rápido",
+    tagOpenSource: "Código abierto",
+    developerCredit: "Desarrollo y mantenimiento por Alei",
     swap: "Intercambiar idiomas",
     activate: "Activar",
     tested: "Conexión correcta. Ya puedes guardar.",
@@ -226,6 +250,9 @@ export const uiMessages = {
     emptyResult: "La traducción aparecerá aquí"
   },
   "pt": {
+    tagFast: "Rápido",
+    tagOpenSource: "Código aberto",
+    developerCredit: "Desenvolvido e mantido por Alei",
     swap: "Trocar idiomas",
     activate: "Ativar",
     tested: "Conexão bem-sucedida. Salve o perfil.",
@@ -254,6 +281,9 @@ export const uiMessages = {
     emptyResult: "A tradução aparecerá aqui"
   },
   "ru": {
+    tagFast: "Быстро",
+    tagOpenSource: "Открытый код",
+    developerCredit: "Разработка и поддержка · Alei",
     swap: "Поменять языки",
     activate: "Включить",
     tested: "Подключено. Можно сохранить.",
@@ -282,6 +312,9 @@ export const uiMessages = {
     emptyResult: "Здесь появится перевод"
   },
   "ar": {
+    tagFast: "سريع",
+    tagOpenSource: "مفتوح المصدر",
+    developerCredit: "التطوير والصيانة من قِبل Alei",
     swap: "تبديل اللغات",
     activate: "تفعيل",
     tested: "تم الاتصال. يمكنك الحفظ.",
@@ -310,6 +343,9 @@ export const uiMessages = {
     emptyResult: "ستظهر الترجمة هنا"
   },
   "it": {
+    tagFast: "Veloce",
+    tagOpenSource: "Open source",
+    developerCredit: "Sviluppo e manutenzione a cura di Alei",
     swap: "Scambia lingue",
     activate: "Attiva",
     tested: "Connessione riuscita. Puoi salvare.",
@@ -338,6 +374,9 @@ export const uiMessages = {
     emptyResult: "La traduzione apparirà qui"
   },
   "th": {
+    tagFast: "รวดเร็ว",
+    tagOpenSource: "โอเพนซอร์ส",
+    developerCredit: "พัฒนาและดูแลโดย Alei",
     swap: "สลับภาษา",
     activate: "เปิดใช้งาน",
     tested: "เชื่อมต่อแล้ว บันทึกได้เลย",
@@ -366,6 +405,9 @@ export const uiMessages = {
     emptyResult: "คำแปลจะแสดงที่นี่"
   },
   "vi": {
+    tagFast: "Nhanh",
+    tagOpenSource: "Mã nguồn mở",
+    developerCredit: "Phát triển và bảo trì bởi Alei",
     swap: "Đổi ngôn ngữ",
     activate: "Kích hoạt",
     tested: "Đã kết nối. Có thể lưu.",
@@ -394,6 +436,9 @@ export const uiMessages = {
     emptyResult: "Bản dịch sẽ hiện ở đây"
   },
   "id": {
+    tagFast: "Cepat",
+    tagOpenSource: "Sumber terbuka",
+    developerCredit: "Dikembangkan dan dikelola oleh Alei",
     swap: "Tukar bahasa",
     activate: "Aktifkan",
     tested: "Terhubung. Silakan simpan.",
@@ -422,6 +467,9 @@ export const uiMessages = {
     emptyResult: "Terjemahan muncul di sini"
   },
   "hi": {
+    tagFast: "तेज़",
+    tagOpenSource: "ओपन सोर्स",
+    developerCredit: "विकास और रखरखाव · Alei",
     swap: "भाषाएँ बदलें",
     activate: "सक्रिय करें",
     tested: "कनेक्शन सफल। अब सहेजें।",
@@ -450,6 +498,9 @@ export const uiMessages = {
     emptyResult: "अनुवाद यहाँ दिखेगा"
   },
   "tr": {
+    tagFast: "Hızlı",
+    tagOpenSource: "Açık kaynak",
+    developerCredit: "Geliştirme ve bakım · Alei",
     swap: "Dilleri değiştir",
     activate: "Etkinleştir",
     tested: "Bağlandı. Kaydedebilirsiniz.",
