@@ -18,6 +18,10 @@ describe("parseBatchOutput", () => {
     expect(result.get("a")).toBe("你好");
     expect(result.get("b")).toBe("世界");
   });
+  it("does not assign conflicting translations to the same node", () => {
+    expect(() => parseBatchOutput('[{"id":"a","translation":"一"},{"id":"a","translation":"二"}]', [{ id: "a", text: "One" }])).toThrow(/incomplete/);
+  });
+
   it("rejects malformed or incomplete model output", () => {
     expect(() => parseBatchOutput("not json", [{ id: "a", text: "Hello" }])).toThrow(/invalid batch/);
     expect(() => parseBatchOutput('[]', [{ id: "a", text: "Hello" }])).toThrow(/incomplete/);
@@ -71,6 +75,11 @@ describe("Chat Completions client", () => {
     fetch.mock.calls.forEach(([, init], i) => {
       expect(JSON.parse(String(init.body))).toEqual({ model, stream: i === 1, messages: expect.any(Array), ...fields });
     });
+  });
+
+  it("rejects a truncated response even when it contains plain text", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ choices: [{ finish_reason: "length", message: { content: "半句" } }] })));
+    await expect(translate(profile, "A complete sentence")).rejects.toThrow(/truncated/);
   });
 
   it("uses the compact plain-text protocol for a single page node", async () => {

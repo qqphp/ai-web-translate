@@ -1,8 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RuntimeMessage } from "./shared/types";
 
 const translateBatch = vi.fn();
 const getActiveProfile = vi.fn();
-vi.mock("./shared/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("./shared/api")>()), translateBatch }));
+let realTranslateBatch: typeof import("./shared/api").translateBatch;
+vi.mock("./shared/api", async (importOriginal) => {
+  const api = await importOriginal<typeof import("./shared/api")>();
+  realTranslateBatch = api.translateBatch;
+  return { ...api, translateBatch };
+});
 vi.mock("./shared/storage", async (importOriginal) => ({ ...(await importOriginal<typeof import("./shared/storage")>()), getActiveProfile, getSettings: async () => ({ profiles: [await getActiveProfile()], activeProfileId: "profile", uiLocale: "en" }) }));
 
 describe("background task routing", () => {
@@ -10,7 +16,9 @@ describe("background task routing", () => {
   const installedListener = vi.fn();
   const contextClickListener = vi.fn();
   const createMenu = vi.fn();
-  const sendMessage = vi.fn(async () => undefined);
+  const sendMessage = vi.fn(async (_tabId: number, _message: RuntimeMessage) => undefined);
+
+  afterEach(() => { vi.unstubAllGlobals(); });
 
   beforeEach(() => {
     vi.resetModules(); vi.clearAllMocks();
@@ -34,6 +42,61 @@ describe("background task routing", () => {
     await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(7, expect.objectContaining({ kind: "batchResult", results: [{ nodeId: "node-dynamic", text: "译文" }] })));
     await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(7, expect.objectContaining({ kind: "taskFinished", summary: expect.objectContaining({ succeeded: 1, total: 1 }) })));
     expect(respond).toHaveBeenCalledOnce();
+  });
+
+  async function runRelay(output: (ids: string[]) => string, remaining = 200, kind = "appendPage") {
+    await import("./background");
+    translateBatch.mockImplementation(realTranslateBatch);
+    const requests: string[][] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: URL, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      expect(Object.keys(body).sort()).toEqual(["messages", "model", "stream"]);
+      const prompt = body.messages[1].content;
+      const json = prompt.split("Items:\n")[1];
+      const ids = json ? JSON.parse(json).map((node: { id: string }) => node.id) : [prompt.split("\n\n")[1]];
+      requests.push(ids);
+      return Response.json({ choices: [{ message: { content: output(ids) } }] });
+    }));
+    const nodes = ["A", "B", "C"].map(id => ({ id, text: id }));
+    const done = vi.fn();
+    runtimeListener.mock.calls[0][0]({ kind, nodes, remaining }, { tab: { id: 7 } }, done);
+    await vi.waitFor(() => expect(done).toHaveBeenCalled(), { timeout: 4500 });
+    const messages = sendMessage.mock.calls.map(([, message]) => message);
+    const results = messages.flatMap(m => m.kind === "batchResult" ? m.results : []);
+    return { requests, results, summary: messages.find(m => m.kind === "taskFinished")?.summary };
+  }
+
+  it("keeps valid IDs and retries only the missing segment as plain text", async () => {
+    const result = await runRelay(ids => ids.length === 1 ? "乙" : '[{"id":"C","translation":"丙"},{"id":"A","translation":"甲"}]');
+    expect(result.requests).toEqual([["A", "B", "C"], ["B"]]);
+    expect(result.results).toEqual([{ nodeId: "A", text: "甲" }, { nodeId: "C", text: "丙" }, { nodeId: "B", text: "乙" }]);
+    expect(result.summary).toMatchObject({ succeeded: 3, failed: [], performance: { requests: 2, retries: 1 } });
+  });
+
+  it("keeps partial results even when the request budget is exhausted", async () => {
+    const result = await runRelay(() => '[{"id":"A","translation":"甲"},{"id":"C","translation":"丙"}]', 1);
+    expect(result.requests).toHaveLength(1);
+    expect(result.summary).toMatchObject({ succeeded: 2, failed: [{ id: "B", text: "B" }] });
+  });
+
+  it("uses smaller batches when the relay returns malformed batch JSON", async () => {
+    const result = await runRelay(ids => ids.length > 2 ? "[truncated" : ids.length === 1 ? "单" :
+      JSON.stringify(ids.map(id => ({ id, translation: "译" + id }))));
+    expect(result.requests.map(ids => ids.length)).toEqual([3, 2, 1]);
+    expect(result.summary).toMatchObject({ succeeded: 3, failed: [] });
+  });
+
+  it("recovers persistent batch format failures with plain text on manual retry", async () => {
+    const result = await runRelay(ids => ids.length > 1 ? "invalid" : "译文", 200, "retryNodes");
+    expect(result.requests.map(ids => ids.length)).toEqual([3, 1, 1, 1]);
+    expect(result.summary).toMatchObject({ succeeded: 3, failed: [] });
+  });
+
+  it("bounds automatic recovery when the relay never returns usable results", async () => {
+    const result = await runRelay(() => "");
+    expect(result.requests.length).toBeLessThanOrEqual(4);
+    expect(result.summary?.succeeded).toBe(0);
+    expect(result.summary?.failed.map(node => node.id).sort()).toEqual(["A", "B", "C"]);
   });
 
   it("stops scheduling batches after an authentication failure", async () => {

@@ -22,6 +22,30 @@ describe("page translation entry", () => {
     await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ kind: "startPage", nodes: [expect.objectContaining({ text: "Visible page text" })] })));
   });
 
+  it.each(["replace", "preserve"])("keeps standalone punctuation out of %s requests", async (mode) => {
+    document.body.innerHTML = "<p>’</p><p> · — </p><p>Our editorial philosophy</p><p>1843</p><p>中文</p>";
+    await import("./content");
+    addListener.mock.calls[0][0]({ kind: "preparePage", mode, maxRequests: 200 });
+    expect(sendMessage.mock.calls[0][0].nodes.map((node: { text: string }) => node.text))
+      .toEqual(["Our editorial philosophy", "1843", "中文"]);
+    expect(document.querySelector("p")!.textContent).toBe("’");
+  });
+
+  it.each([
+    ["API returned an empty translation.", "没有返回译文"],
+    ["API returned an invalid batch translation response.", "批量译文"],
+    ["API truncated the translation (length).", "截断"]
+  ])("explains %s in the Chinese page panel", async (error, hint) => {
+    await import("./content");
+    const handle = addListener.mock.calls[0][0];
+    handle({ kind: "preparePage", mode: "replace", maxRequests: 200, uiLocale: "zh-CN" });
+    const node = sendMessage.mock.calls[0][0].nodes[0];
+    handle({ kind: "taskStarted", taskId: "partial", total: 1, mode: "replace" });
+    handle({ kind: "nodeFailed", taskId: "partial", node, error });
+    handle({ kind: "taskFinished", summary: { taskId: "partial", total: 1, succeeded: 0, failed: [node] } });
+    expect(document.querySelector(".llmwt-panel-error")?.textContent).toContain(hint);
+  });
+
   it("starts the page task immediately without an artificial timer delay", async () => {
     await import("./content");
     const handler = addListener.mock.calls[0][0] as (message: { kind: string; mode: string; maxRequests: number }) => void;

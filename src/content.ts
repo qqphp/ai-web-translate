@@ -134,6 +134,7 @@ function createPageNodes(textNodes: Text[], mode: TranslationMode): PageNode[] {
       const paragraph = paragraphFor(text);
       if (paragraph) paragraphs.add(paragraph);
     } else {
+      if (!/[\p{L}\p{N}]/u.test(text.data)) continue;
       const id = `node-${nextNodeId++}`;
       nodeMap.set(id, { kind: "text", node: text, source: text.data });
       nodes.push({ id, text: text.data });
@@ -141,7 +142,7 @@ function createPageNodes(textNodes: Text[], mode: TranslationMode): PageNode[] {
   }
   for (const element of paragraphs) {
     const source = paragraphText(element);
-    if (!source) continue;
+    if (!/[\p{L}\p{N}]/u.test(source)) continue;
     const id = `node-${nextNodeId++}`;
     nodeMap.set(id, { kind: "paragraph", element, source });
     nodes.push({ id, text: source });
@@ -209,9 +210,9 @@ function flushDynamicNodes() {
   for (const text of pendingDynamicNodes) if (!text.isConnected || !text.data.trim() || !isVisible(text) || originalText.has(text) && text.data === trackedText.get(text)) pendingDynamicNodes.delete(text);
   const texts = Array.from(pendingDynamicNodes);
   if (!texts.length) return;
+  pendingDynamicNodes.clear();
   const nodes = createPageNodes(texts, currentMode);
   if (!nodes.length) return;
-  pendingDynamicNodes.clear();
   taskInProgress = true;
   showPanel(ui.newContent, []);
   chrome.runtime.sendMessage({ kind: "appendPage", nodes, session, remaining: maxRequests - requestsUsed } satisfies RuntimeMessage);
@@ -237,6 +238,10 @@ function errorMessage(error: string): string {
   if (ui === contentMessages.en && !/\((401|403|429)\)/.test(error)) return error;
   if (error.includes("No active")) return ui.noProfile;
   if (error.includes("request limit")) return ui.exhausted;
+  if (error.includes("batch translation")) return ui.batchError;
+  if (error.includes("empty translation")) return ui.emptyTranslation;
+  if (error.includes("truncated")) return ui.truncated;
+  if (error.includes("invalid JSON")) return ui.invalidJson;
   const status = error.match(/\((\d{3})\)/)?.[1];
   if (status) return `${status} · ${status === "401" || status === "403" ? ui.auth : status === "429" ? ui.rate : ui.failure}`;
   return /fetch|timed out/i.test(error) ? ui.network : ui.failure;

@@ -74,6 +74,7 @@ Use Ctrl + Enter or ⌘ + Enter to translate. Select an explicit source language
 - **Selection translation**: Select text and choose **Translate selected text** from the context menu.
 - **Full-page translation**: Right-click the page and choose **Translate this page**.
 - **Task controls**: Collapse the panel, cancel work, retry failed items, or restore the original page. Stop watching to keep translations without sending future changes. Press Esc to close a selection translation.
+- **Partial failures**. Page translation leaves standalone punctuation in place. If a batch is incomplete, the extension keeps translations with matching IDs and requests only missing items. If it cannot parse the batch, it tries smaller groups. When you retry failed items and the batch still fails to parse, the extension requests the remaining segments individually. Additional requests may incur charges and count toward the 200-request page limit.
 
 Browser-restricted pages cannot run extension content scripts. Examples include `chrome://`, `edge://`, other extension pages, and the Chrome Web Store.
 

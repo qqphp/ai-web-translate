@@ -6,6 +6,9 @@ export const SYSTEM_PROMPT = "Translate the text. Return only the translation, w
 export class TranslationError extends Error {
   constructor(message: string, readonly status?: number, readonly retryAfterMs?: number) { super(message); }
 }
+export class TranslationOutputError extends TranslationError {
+  constructor(message: string, readonly partial = new Map<string, string>()) { super(message); }
+}
 const REQUEST_TIMEOUT_MS = 60_000;
 type ChatMessage = { role: "system" | "user"; content: string };
 
@@ -73,8 +76,10 @@ async function chat(profile: Profile, messages: ChatMessage[], signal?: AbortSig
     }
     let body: unknown;
     try { body = await response.json(); } catch { throw new TranslationError("API returned an invalid JSON response."); }
-    const content = (body as { choices?: Array<{ message?: { content?: unknown } }> }).choices?.[0]?.message?.content;
-    if (typeof content !== "string" || !content.trim()) throw new TranslationError("API returned an empty translation.");
+    const choice = (body as { choices?: Array<{ finish_reason?: string; message?: { content?: unknown } }> } | null)?.choices?.[0];
+    if (choice?.finish_reason === "length") throw new TranslationOutputError("API truncated the translation (length).");
+    const content = choice?.message?.content;
+    if (typeof content !== "string" || !content.trim()) throw new TranslationOutputError("API returned an empty translation.");
     return content;
   } catch (error) {
     if (timedOut) throw new TranslationError("API request timed out after 60 seconds.");
@@ -87,7 +92,7 @@ async function chat(profile: Profile, messages: ChatMessage[], signal?: AbortSig
 
 export async function translate(profile: Profile, text: string, signal?: AbortSignal): Promise<string> {
   const result = cleanTranslation(await chat(profile, translationMessages(profile, text), signal));
-  if (!result) throw new TranslationError("API returned an empty translation.");
+  if (!result) throw new TranslationOutputError("API returned an empty translation.");
   return result;
 }
 
@@ -159,17 +164,22 @@ export async function translateStreaming(profile: Profile, text: string, onText:
 export function parseBatchOutput(output: string, expected: PageNode[]): Map<string, string> {
   const candidate = output.trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/i, "").trim();
   let rows: unknown;
-  try { rows = JSON.parse(candidate); } catch { throw new TranslationError("API returned an invalid batch translation response."); }
-  if (!Array.isArray(rows)) throw new TranslationError("API returned an invalid batch translation response.");
+  try { rows = JSON.parse(candidate); } catch { throw new TranslationOutputError("API returned an invalid batch translation response."); }
+  if (!Array.isArray(rows)) throw new TranslationOutputError("API returned an invalid batch translation response.");
   const expectedIds = new Set(expected.map((node) => node.id));
+  const seen = new Set<string>();
   const result = new Map<string, string>();
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
     const id = (row as { id?: unknown }).id;
     const text = (row as { translation?: unknown }).translation;
-    if (typeof id === "string" && expectedIds.has(id) && typeof text === "string" && cleanTranslation(text)) result.set(id, cleanTranslation(text));
+    if (typeof id !== "string" || !expectedIds.has(id)) continue;
+    if (seen.has(id)) { result.delete(id); continue; }
+    seen.add(id);
+    const translation = typeof text === "string" ? cleanTranslation(text) : "";
+    if (translation) result.set(id, translation);
   }
-  if (result.size !== expected.length) throw new TranslationError("API returned incomplete batch translations.");
+  if (result.size !== expected.length) throw new TranslationOutputError("API returned incomplete batch translations.", result);
   return result;
 }
 

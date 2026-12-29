@@ -44,6 +44,9 @@ class Service(BaseHTTPRequestHandler):
         batch = "\nItems:\n" in body
         items = json.loads(body.split("\nItems:\n")[1]) if batch else [{"text": body.split("\n\n", 1)[1]}]
         requests.append([item["text"] for item in items])
+        if batch and "plain-only" in body:
+            self.reply({"choices": [{"message": {"content": "not a JSON array"}}]})
+            return
         if "slow" in body:
             time.sleep(0.8)
         if "unauthorized" in body:
@@ -201,6 +204,23 @@ def run(context, url):
     assert sorted(len(batch[0]) for batch in requests) == [1200, 6000]
     assert len(page.locator("p").inner_text()) == 7204
     print("PASS failure retention and long segments")
+
+    # Some relays translate single prompts correctly but never return a JSON array.
+    page.evaluate("""document.body.innerHTML = "<p>’</p>" + Array.from({length: 11},
+      (_, i) => "<p>plain-only " + i + "</p>").join("")""")
+    requests.clear()
+    send()
+    expect(panel.locator(".llmwt-panel-error")).to_contain_text("批量译文")
+    assert all("’" not in batch for batch in requests)
+    completed = [text for batch in requests if len(batch) == 1 for text in batch]
+    requests.clear()
+    panel.get_by_role("button", name="重试失败项").click()
+    expect(page.locator("p")).to_have_text(["’"] + [f"[plain-only {i}]" for i in range(11)])
+    expect(panel.locator(".llmwt-panel-error")).to_have_count(0)
+    assert all(text not in completed for batch in requests for text in batch)
+    panel.get_by_text("恢复原文").click()
+    expect(page.locator("p")).to_have_text(["’"] + [f"plain-only {i}" for i in range(11)])
+    print("PASS relay recovery and manual retry without resending successful text")
 
     # Exercise the old single-key format before opening a second options tab.
     worker.evaluate("""async () => {

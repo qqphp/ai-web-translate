@@ -1,4 +1,4 @@
-import { TranslationError, translate, translateBatch, translateStreaming } from "./shared/api";
+import { TranslationError, TranslationOutputError, translate, translateBatch, translateStreaming } from "./shared/api";
 import { planTranslationBatches, splitText } from "./shared/batching";
 import { MAX_REQUESTS_PER_PAGE_TASK } from "./shared/constants";
 import { getActiveProfile, getSettings } from "./shared/storage";
@@ -56,7 +56,9 @@ async function translateBatchWithRetry(nodes: PageNode[], task: Task) {
     }
     finally { task.performance.providerMs += performance.now() - startedAt; }
   }, MAX_RETRIES, () => task.cancelled || task.controller.signal.aborted, {
-    shouldRetry: (error) => !(error instanceof TranslationError) || error.status === undefined || error.status === 408 || error.status === 409 || error.status === 425 || error.status === 429 || error.status >= 500,
+    shouldRetry: (error) => !(error instanceof TranslationOutputError) && (
+      !(error instanceof TranslationError) || error.status === undefined || [408, 409, 425, 429].includes(error.status) || error.status >= 500
+    ),
     delayMs: (error, attempt) => error instanceof TranslationError && error.retryAfterMs !== undefined
       ? Math.min(error.retryAfterMs, 10_000)
       : Math.min(4_000, 250 * (2 ** attempt)) + Math.floor(Math.random() * 150),
@@ -140,6 +142,8 @@ async function runPageTask(tabId: number, nodes: PageNode[], taskType: PageTaskT
   }
   const { batches, overflow } = planTranslationBatches(parts, task.requestLimit);
   await failParts(overflow, `This page task reached its ${MAX_REQUESTS_PER_PAGE_TASK}-request limit.`);
+  const initialBatches = batches.length;
+  const maxBatches = taskType === "retry" ? task.requestLimit : initialBatches * (MAX_RETRIES + 1);
   let index = 0;
   const worker = async (workerId: number) => {
     while (!task.cancelled && !task.fatalError && index < batches.length) {
@@ -150,30 +154,49 @@ async function runPageTask(tabId: number, nodes: PageNode[], taskType: PageTaskT
       const batchIndex = index++;
       const batch = batches[batchIndex].filter((part) => !failedIds.has(owners.get(part.id)!.source.id));
       if (!batch.length) continue;
+      if (batchIndex >= initialBatches) task.performance.retries++;
+      let translations: Map<string, string>;
       try {
-        const translations = await translateBatchWithRetry(batch, task);
-        if (!task.cancelled) {
-          const results: TranslationResult[] = [];
-          for (const part of batch) {
-            const { source, translations: pieces, index } = owners.get(part.id)!;
-            if (failedIds.has(source.id)) continue;
-            const translated = translations.get(part.id)!;
-            pieces[index] = (part.text.match(/^\s+/)?.[0] ?? "") + translated + (part.text.match(/\s+$/)?.[0] ?? "");
-            if (pieces.includes("")) continue;
-            const text = pieces.join("").trim();
-            translationCache.set(translationCacheKey(profile, source.text), text);
-            const group = groupsById.get(source.id)!;
-            results.push(...group.map((node) => ({ nodeId: node.id, text })));
-          }
-          if (!results.length) continue;
-          summary.succeeded += results.length;
-          if (task.performance.firstResultMs === null) task.performance.firstResultMs = performance.now() - startedAt;
-          await send(tabId, { kind: "batchResult", taskId, results });
-        }
+        translations = await translateBatchWithRetry(batch, task);
       } catch (error) {
         if (task.cancelled || task.controller.signal.aborted) break;
-        await failParts(batch, error instanceof Error ? error.message : "Translation failed.");
+        if (!(error instanceof TranslationOutputError) || batch.length === 1) {
+          await failParts(batch, error instanceof Error ? error.message : "Translation failed.");
+          continue;
+        }
+        translations = error.partial;
+        const missing = batch.filter(part => !translations.has(part.id));
+        // Keep verified IDs. Split an unusable batch instead of repeating the same prompt.
+        // On explicit retry a relay may still be unable to produce structured output.
+        const size = taskType === "retry" ? 1 : translations.size ? missing.length : Math.ceil(missing.length / 2);
+        for (let offset = 0; offset < missing.length; offset += size) {
+          const retry = missing.slice(offset, offset + size);
+          const queued = batches.length - index;
+          if (batches.length >= maxBatches || task.requestsStarted + queued >= task.requestLimit) {
+            await failParts(retry, error.message);
+          } else {
+            batches.push(retry);
+          }
+        }
       }
+      if (task.cancelled) break;
+      const results: TranslationResult[] = [];
+      for (const part of batch) {
+        const { source, translations: pieces, index } = owners.get(part.id)!;
+        if (failedIds.has(source.id)) continue;
+        const translated = translations.get(part.id);
+        if (!translated) continue;
+        pieces[index] = (part.text.match(/^\s+/)?.[0] ?? "") + translated + (part.text.match(/\s+$/)?.[0] ?? "");
+        if (pieces.includes("")) continue;
+        const text = pieces.join("").trim();
+        translationCache.set(translationCacheKey(profile, source.text), text);
+        const group = groupsById.get(source.id)!;
+        results.push(...group.map((node) => ({ nodeId: node.id, text })));
+      }
+      if (!results.length) continue;
+      summary.succeeded += results.length;
+      if (task.performance.firstResultMs === null) task.performance.firstResultMs = performance.now() - startedAt;
+      await send(tabId, { kind: "batchResult", taskId, results });
     }
   };
   await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENCY, batches.length) }, (_, workerId) => worker(workerId)));
